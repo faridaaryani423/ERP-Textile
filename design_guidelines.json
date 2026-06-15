@@ -1,0 +1,90 @@
+{
+  "theme": "light/dark",
+  "archetype": "4 (Swiss & High-Contrast)",
+  "vibe": "Objective, rigid, functional, industrial textile feel.",
+  "colors": {
+    "light": {
+      "background": "#FAFAFA",
+      "surface": "#FFFFFF",
+      "border": "#E5E5E5",
+      "text": "#171717",
+      "muted": "#737373",
+      "primary": "#E53935",
+      "secondary": "#002FA7",
+      "success": "#2E7D32",
+      "warning": "#FBC02D"
+    },
+    "dark": {
+      "background": "#0A0A0A",
+      "surface": "#171717",
+      "border": "#262626",
+      "text": "#FAFAFA",
+      "muted": "#A3A3A3",
+      "primary": "#EF5350",
+      "secondary": "#2962FF",
+      "success": "#4CAF50",
+      "warning": "#FFCA28"
+    }
+  },
+  "typography": {
+    "headings": "Chivo",
+    "body": "IBM Plex Sans",
+    "monospace": "IBM Plex Mono",
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl font-black tracking-tighter leading-none",
+      "h2": "text-2xl sm:text-3xl font-bold tracking-tight",
+      "h3": "text-xl sm:text-2xl font-bold tracking-tight",
+      "body": "text-base leading-relaxed",
+      "labels": "text-xs font-semibold tracking-[0.2em] uppercase text-muted-foreground"
+    }
+  },
+  "layout": {
+    "grid": "The 'Control Room' Grid. grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4.",
+    "spacing": "Generous internal padding (p-6 or p-8) for containers. Dense gap (gap-4) between containers.",
+    "borders": "Grid Borders style. 1px solid borders to expose the skeleton, simulating woven textile threads.",
+    "radius": "rounded-none or rounded-sm max 4px for sharp industrial look.",
+    "shadows": "Minimal. Rely on 1px borders for definition rather than soft shadows."
+  },
+  "components": {
+    "sidebar": "Fixed left, solid background. Links change based on active role. Highlight active state with left border 2px solid primary color.",
+    "header": "Sticky top, crystal glassmorphism or solid with 1px bottom border. Contains Role Switcher dropdown.",
+    "cards": "Flat background, 1px subtle border, no shadow. Hover: border color darkens, slight lift (-translate-y-1).",
+    "tables": "Dense. IBM Plex Mono for numerical data. Mark as Complete buttons use Success color.",
+    "forms": "Shadcn components heavily customized with sharp edges and strong focus rings (ring-primary).",
+    "bilingual_labels": "Stack them: Primary English (text-sm font-medium), Subtitle Indonesian (text-[10px] tracking-wider uppercase text-muted-foreground)."
+  },
+  "media": {
+    "image_urls": [
+      {
+        "url": "https://images.unsplash.com/photo-1675176785803-bffbbb0cd2f4?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjd8MHwxfHNlYXJjaHwxfHx0ZXh0aWxlJTIwZmFjdG9yeSUyMGxvb218ZW58MHx8fHwxNzgxNTUxODcyfDA&ixlib=rb-4.1.0&q=85",
+        "description": "Row of textile machines",
+        "category": "factory_feed_thumbnail"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1771098403201-8d0d32e2a062?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzV8MHwxfHNlYXJjaHwyfHxmYWJyaWMlMjByb2xscyUyMHdhcmVob3VzZXxlbnwwfHx8fDE3ODE1NTE4NzF8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Stacks of colorful patterned fabric rolls",
+        "category": "warehouse_empty_state"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTJ8MHwxfHNlYXJjaHwxfHx1c2VyJTIwcHJvZmlsZSUyMHByb2Zlc3Npb25hbHxlbnwwfHx8fDE3ODE1NTE4NzJ8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Man in black button-up shirt",
+        "category": "user_avatar_owner"
+      }
+    ]
+  },
+  "icons": "lucide-react",
+  "instructions_to_main_agent": [
+    "1. Build a main layout with a sidebar and top header. Implement a Dark/Light theme toggle.",
+    "2. Implement a Role Switcher in the top header using Shadcn DropdownMenu to switch between Owner, Production, Warehouse, Sales, and Accounting.",
+    "3. Dynamically render sidebar links and main content based on the selected role.",
+    "4. Owner role: Build a live dashboard with KPI stat cards and a 'Live Factory Feed' component simulating incoming events.",
+    "5. Production role: Build a form to input new production and an 'Active Production' table with a 'Mark as Complete' action.",
+    "6. Warehouse role: Build an 'Inbound Pending' table (linked via mock state to Production completes) with 'Approve to Stock' actions.",
+    "7. Sales: Build 'Create Sales Order' form and table.",
+    "8. Accounting: Build a 'Recent Transactions' ledger table.",
+    "9. All numerical data in tables should use monospace font (IBM Plex Mono).",
+    "10. Labels should be bilingual: Stacked English (primary) and Indonesian (subtitle, smaller uppercase).",
+    "11. Ensure the layout is highly mobile-responsive.",
+    "12. Add 'data-testid' to all interactive and key elements."
+  ]
+}
