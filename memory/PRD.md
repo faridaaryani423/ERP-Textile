@@ -24,6 +24,25 @@ Build a modern, responsive ERP web app mockup for a textile manufacturing & reta
 - **Sales / Penjualan** — create sales orders, view orders ledger.
 - **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
 
+## Iteration 2 (2026-02) — Auth + User Administration
+- **JWT-based custom auth**: bcrypt-hashed passwords + HS256 24h tokens. Stored in `localStorage` as `erp_token`, sent as `Authorization: Bearer`.
+- **Login page** at `/login` with quick-login chips for the 5 default users. All other routes are protected via `ProtectedRoute`.
+- **Auto-seeded users** on backend startup:
+  - `owner@textila.id` / `Owner@2026` (role: owner)
+  - production / warehouse / sales / accounting @ `textila.id` / `Demo@2026`
+- **Sidebar is now filtered by the logged-in user's role** (no more mock role-switcher).
+- **Header user-menu** replaces the role switcher: avatar + name + role badge + sign-out.
+- **Owner-only User Administration page** (`/users` section) with CRUD:
+  - Add user (with email, name, role, password)
+  - Edit name / role / reset password
+  - Delete with rules:
+    - Any non-owner user can be deleted by an owner
+    - An owner can only be deleted by **themselves** — other owners see a disabled "Locked" button
+    - The **last remaining owner** is protected server-side (cannot be deleted or demoted)
+    - Self-delete logs the user out and returns them to `/login`
+- All ERP endpoints (`/api/productions`, `/api/warehouse/*`, `/api/sales-orders`, `/api/transactions`, `/api/events`, `/api/dashboard/kpi`) now require a Bearer token.
+- Test report: iteration_2 → **22/22 backend tests pass, all frontend flows pass, 0 bugs**.
+
 ## What's been implemented (2026-02 / first finish)
 - Sidebar (dynamic per-role) + Header (role switcher + theme toggle + live indicator).
 - Owner: Control Room with KPI cards, Live Factory Feed (polled every 4s), Operational Snapshot, and Production/Warehouse/Finance overview pages.
