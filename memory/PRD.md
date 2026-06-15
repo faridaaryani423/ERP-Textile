@@ -1,0 +1,57 @@
+# TEXTILA ERP — Textile Manufacturing & Retail (Mockup → MVP)
+
+## Original Problem Statement
+Build a modern, responsive ERP web app mockup for a textile manufacturing & retail business. React + Tailwind + Lucide. Dynamic RBAC layout (sidebar + top header with Role Switcher) for 5 roles: Owner, Production, Warehouse, Sales, Accounting. Owner shows live KPI dashboard + Live Factory Feed. Production lets the user input new runs and mark them complete. Warehouse receives those completions in real time (no refresh) and approves them to stock. Sales has a Create Sales Order form + table. Accounting shows a Recent Transactions ledger.
+
+## User Choices (from kickoff)
+- Backend persistence: **FastAPI + MongoDB**
+- Labels: **Bilingual (English primary + Indonesian subtitle)**
+- Theme: **Light/Dark toggle**
+- Seed: **Yes, pre-populated textile demo data**
+
+## Architecture
+- **Backend** (`/app/backend/server.py`): FastAPI + Motor (Mongo). UUID ids, ISO timestamps. Idempotent `/api/seed`. Collections: `productions`, `stock`, `sales_orders`, `transactions`, `factory_events`.
+- **Frontend** (`/app/frontend/src`): React 19 + Tailwind + shadcn/ui + lucide-react + sonner.
+  - Single `AppContext` holds role, theme, all entity lists, KPI + polling (4s) for real-time feel.
+  - After every mutation we call `refetchAll()` so cross-page sync (Production → Warehouse) is instant.
+  - Sidebar links + main content render dynamically by `role`.
+- **Design**: Swiss high-contrast (red `#E53935` primary + IBM Plex Mono numerics + Chivo display), sharp 2px radius, 1px borders, no soft shadows, grain-free.
+
+## User Personas
+- **Owner / Pemilik** — top-level view, KPI + live feed + cross-module oversight pages.
+- **Production / Produksi** — input new runs, mark active runs as complete.
+- **Warehouse / Gudang** — approve inbound pending stock, browse in-stock items.
+- **Sales / Penjualan** — create sales orders, view orders ledger.
+- **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
+
+## What's been implemented (2026-02 / first finish)
+- Sidebar (dynamic per-role) + Header (role switcher + theme toggle + live indicator).
+- Owner: Control Room with KPI cards, Live Factory Feed (polled every 4s), Operational Snapshot, and Production/Warehouse/Finance overview pages.
+- Production: input form (Fabric/Color/Qty/Line) + Active Production table with Mark-as-Complete.
+- Warehouse: Inbound Pending table with Approve-to-Stock + In Stock list (totals).
+- Sales: Create Sales Order form (live total preview) + Sales Orders table.
+- Accounting: Summary cards (Revenue/Expense/Net) + Recent Transactions / Ledger.
+- Bilingual labels everywhere, Sonner toasts, mobile drawer + responsive grid, light/dark theme persisted in localStorage.
+- Idempotent seed: 3 active productions, 2 completed (with pending stock), 3 in-stock items, 3 sales orders + matching revenue transactions, 1 expense, factory events.
+
+## Core Requirements (static)
+- /api/{productions, warehouse/stock, sales-orders, transactions, events, dashboard/kpi, seed}
+- Production-mark-complete must propagate to Warehouse Inbound Pending without manual reload — implemented via shared context + refetchAll after mutation + 4s background poll.
+- All visible interactive elements carry `data-testid` (kpi-*, role-switcher, role-option-*, btn-complete-*, btn-approve-*, btn-create-order, theme-toggle, menu-toggle, etc.).
+
+## Testing
+- iteration_1 → **11/11 backend tests pass, all frontend critical flows pass**, 0 bugs.
+
+## Backlog (P1 next)
+- Replace polling with WebSocket / SSE for a "true" socket feel (currently polled).
+- Auth (JWT-based) so the role switcher becomes a real login.
+- Drill-downs: each KPI card opens a filtered table.
+- Charts (recharts is installed) — Revenue trend (7/30d), Production by fabric.
+- Production progress (% per run) + estimated completion time.
+- Filters / search on tables, pagination for >500 rows.
+- Export CSV/PDF for Accounting ledger.
+
+## Backlog (P2)
+- Multi-warehouse / multi-factory support.
+- Customer + Vendor master data screens.
+- BOM (raw cotton → fabric) and material consumption tracking.
