@@ -24,6 +24,24 @@ Build a modern, responsive ERP web app mockup for a textile manufacturing & reta
 - **Sales / Penjualan** — create sales orders, view orders ledger.
 - **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
 
+## Iteration 3 (2026-02) — Multi-Role + Purchasing + Payment Tracking + A/R · A/P
+
+- **Multi-role per user**: User model is now `roles: List[str]` (single-role field migrated on startup). Owner assigns one or more roles via checkboxes in the User Administration dialog. JWT carries the roles array.
+- **New `Purchasing` role** (the 6th role) for raw-material procurement. Dedicated sidebar with Create PO, PO List, and "Pending to Suppliers" payables view.
+- **Role-switcher returns to the topbar**: appears only when the logged-in user has more than one role. Selected active role is persisted in `localStorage.erp_active_role`. Demo multi-role user: `supervisor@textila.id` (roles: production + warehouse).
+- **Sales payment tracking**:
+  - Create-order form has a `payment_due_date` (date picker).
+  - Each order row shows Paid / Outstanding / Deadline / **Time Left** badge (Late `Nd` red · `≤7 days` yellow · `> 7 days` blue · PAID green).
+  - "Update Payment" dialog records cumulative `amount_paid`; backend computes the delta and inserts a revenue transaction + factory event. Status moves pending → partial → paid automatically.
+- **Purchasing payment tracking**: same flow for suppliers (PO-####). Each payment delta posts an expense transaction.
+- **Accounting consolidation**:
+  - 4 summary cards now: Revenue · Expense · **Receivables (Debt)** · **Payables (Credit)**.
+  - `GET /api/accounting/receivables` (sales_orders with amount_paid < total — labelled "DEBT / Piutang")
+  - `GET /api/accounting/payables` (purchase_orders with amount_paid < total — labelled "CREDIT / Hutang")
+  - `GET /api/dashboard/kpi` extended with `total_receivables` and `total_payables`.
+- **Delete rules generalised**: a user that HAS `owner` in their roles can be deleted only by themselves; the owner role can be removed from a user only by that user themselves (self-demotion).
+- Test report: iteration_3 → **12/12 backend tests pass, all frontend flows pass, 0 bugs**.
+
 ## Iteration 2 (2026-02) — Auth + User Administration
 - **JWT-based custom auth**: bcrypt-hashed passwords + HS256 24h tokens. Stored in `localStorage` as `erp_token`, sent as `Authorization: Bearer`.
 - **Login page** at `/login` with quick-login chips for the 5 default users. All other routes are protected via `ProtectedRoute`.
