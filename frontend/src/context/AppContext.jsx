@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import { api } from "../lib/api";
+import { useAuth } from "./AuthContext";
 
 const AppContext = createContext(null);
 
@@ -12,10 +13,11 @@ export const ROLES = [
 ];
 
 const THEME_KEY = "erp_theme";
-const ROLE_KEY = "erp_role";
 
 export function AppProvider({ children }) {
-  const [role, setRole] = useState(() => localStorage.getItem(ROLE_KEY) || "owner");
+  const { user, isAuthenticated } = useAuth();
+  const role = user?.role || "owner";
+
   const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || "light");
 
   const [productions, setProductions] = useState([]);
@@ -30,7 +32,6 @@ export function AppProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const seededRef = useRef(false);
 
-  // Theme application
   useEffect(() => {
     const root = document.documentElement;
     if (theme === "dark") root.classList.add("dark");
@@ -38,9 +39,8 @@ export function AppProvider({ children }) {
     localStorage.setItem(THEME_KEY, theme);
   }, [theme]);
 
-  useEffect(() => { localStorage.setItem(ROLE_KEY, role); }, [role]);
-
   const refetchAll = useCallback(async () => {
+    if (!isAuthenticated) return;
     try {
       const [p, s, so, tx, ev, k] = await Promise.all([
         api.listProductions(),
@@ -50,36 +50,32 @@ export function AppProvider({ children }) {
         api.listEvents(30),
         api.getKpi(),
       ]);
-      setProductions(p);
-      setStock(s);
-      setSalesOrders(so);
-      setTransactions(tx);
-      setEvents(ev);
-      setKpi(k);
+      setProductions(p); setStock(s); setSalesOrders(so);
+      setTransactions(tx); setEvents(ev); setKpi(k);
     } catch (e) {
       console.error("refetchAll failed", e);
     }
-  }, []);
+  }, [isAuthenticated]);
 
-  // Initial seed + load
   useEffect(() => {
+    if (!isAuthenticated) { setLoading(false); return; }
     (async () => {
+      setLoading(true);
       if (!seededRef.current) {
         seededRef.current = true;
-        try { await api.seed(); } catch (e) { console.warn("seed fail (likely already seeded)", e?.message); }
+        try { await api.seed(); } catch (e) { /* already seeded */ }
       }
       await refetchAll();
       setLoading(false);
     })();
-  }, [refetchAll]);
+  }, [isAuthenticated, refetchAll]);
 
-  // Polling for live feel (every 4s) — events + KPI + cross-page data
   useEffect(() => {
+    if (!isAuthenticated) return;
     const t = setInterval(refetchAll, 4000);
     return () => clearInterval(t);
-  }, [refetchAll]);
+  }, [isAuthenticated, refetchAll]);
 
-  // Mutations with optimistic refetch
   const createProduction = async (payload) => {
     const created = await api.createProduction(payload);
     await refetchAll();
@@ -100,7 +96,7 @@ export function AppProvider({ children }) {
   };
 
   const value = {
-    role, setRole,
+    role,
     theme, setTheme,
     productions, stock, salesOrders, transactions, events, kpi,
     loading,

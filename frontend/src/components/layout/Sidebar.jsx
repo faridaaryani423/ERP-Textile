@@ -2,7 +2,7 @@ import React from "react";
 import { useApp } from "../../context/AppContext";
 import {
   LayoutDashboard, Factory, Warehouse as WarehouseIcon, ShoppingCart,
-  Receipt, Activity, Boxes, FileText, ClipboardList, BookOpenCheck, TrendingUp,
+  Receipt, Activity, Boxes, FileText, ClipboardList, BookOpenCheck, TrendingUp, Users,
 } from "lucide-react";
 
 const NAV = {
@@ -12,6 +12,7 @@ const NAV = {
     { key: "overview-production", en: "Production Overview", id: "Tinjauan Produksi", icon: Factory },
     { key: "overview-warehouse", en: "Warehouse Overview", id: "Tinjauan Gudang", icon: WarehouseIcon },
     { key: "overview-finance", en: "Finance Overview", id: "Tinjauan Keuangan", icon: TrendingUp },
+    { key: "users", en: "User Administration", id: "Administrasi Pengguna", icon: Users },
   ],
   production: [
     { key: "input-production", en: "Input Production", id: "Input Produksi", icon: Factory },
@@ -99,7 +100,6 @@ export function Sidebar({ activeSection, onSelect, mobileOpen, onClose }) {
 
   return (
     <>
-      {/* Desktop */}
       <aside
         className="hidden lg:flex w-64 shrink-0 border-r border-border bg-card flex-col"
         data-testid="sidebar-desktop"
@@ -107,7 +107,6 @@ export function Sidebar({ activeSection, onSelect, mobileOpen, onClose }) {
         {content}
       </aside>
 
-      {/* Mobile drawer */}
       {mobileOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex" data-testid="sidebar-mobile">
           <div

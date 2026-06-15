@@ -1,11 +1,13 @@
-from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
+import bcrypt
+import jwt
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, EmailStr
 from typing import List, Optional, Literal
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -14,13 +16,16 @@ from datetime import datetime, timezone, timedelta
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
+
+JWT_ALGORITHM = "HS256"
+JWT_TTL_HOURS = 24
+ROLES_LIST = ["owner", "production", "warehouse", "sales", "accounting"]
 
 
 # =====================================================================
@@ -34,11 +39,45 @@ def make_id() -> str:
     return str(uuid.uuid4())
 
 
-def clean(doc: dict) -> dict:
-    """Strip Mongo _id."""
+def clean(doc: Optional[dict]) -> Optional[dict]:
     if doc and "_id" in doc:
         doc.pop("_id", None)
     return doc
+
+
+def public_user(u: dict) -> dict:
+    """Strip password_hash + _id from a user document."""
+    if not u:
+        return u
+    u.pop("_id", None)
+    u.pop("password_hash", None)
+    return u
+
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+def verify_password(plain: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    except Exception:
+        return False
+
+
+def jwt_secret() -> str:
+    return os.environ["JWT_SECRET"]
+
+
+def create_access_token(user_id: str, email: str, role: str) -> str:
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "role": role,
+        "type": "access",
+        "exp": datetime.now(timezone.utc) + timedelta(hours=JWT_TTL_HOURS),
+    }
+    return jwt.encode(payload, jwt_secret(), algorithm=JWT_ALGORITHM)
 
 
 async def add_event(kind: str, message: str, meta: Optional[dict] = None):
@@ -54,8 +93,63 @@ async def add_event(kind: str, message: str, meta: Optional[dict] = None):
 
 
 # =====================================================================
+# Auth dependency
+# =====================================================================
+async def get_current_user(request: Request) -> dict:
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    token = auth_header[7:]
+    try:
+        payload = jwt.decode(token, jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "access":
+            raise HTTPException(status_code=401, detail="Invalid token type")
+        user = await db.users.find_one({"id": payload["sub"]}, {"_id": 0, "password_hash": 0})
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        return user
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+
+async def require_owner(user: dict = Depends(get_current_user)) -> dict:
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner role required")
+    return user
+
+
+# =====================================================================
 # Models
 # =====================================================================
+class LoginPayload(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=6)
+    name: str
+    role: Literal["owner", "production", "warehouse", "sales", "accounting"]
+
+
+class UserUpdate(BaseModel):
+    name: Optional[str] = None
+    role: Optional[Literal["owner", "production", "warehouse", "sales", "accounting"]] = None
+    password: Optional[str] = Field(default=None, min_length=6)
+
+
+class UserPublic(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    email: EmailStr
+    name: str
+    role: str
+    created_at: str
+
+
 class ProductionCreate(BaseModel):
     fabric_type: str
     color: str
@@ -129,10 +223,113 @@ class FactoryEvent(BaseModel):
 
 
 # =====================================================================
+# Auth endpoints
+# =====================================================================
+@api_router.post("/auth/login")
+async def login(payload: LoginPayload):
+    email = payload.email.lower().strip()
+    user = await db.users.find_one({"email": email})
+    if not user or not verify_password(payload.password, user.get("password_hash", "")):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    token = create_access_token(user["id"], user["email"], user["role"])
+    return {"access_token": token, "token_type": "bearer", "user": public_user(dict(user))}
+
+
+@api_router.get("/auth/me")
+async def me(user: dict = Depends(get_current_user)):
+    return user
+
+
+@api_router.post("/auth/logout")
+async def logout(user: dict = Depends(get_current_user)):
+    # Stateless JWT; client just drops the token.
+    return {"ok": True}
+
+
+# =====================================================================
+# User Administration (Owner only)
+# =====================================================================
+@api_router.get("/users", response_model=List[UserPublic])
+async def list_users(_owner: dict = Depends(require_owner)):
+    docs = await db.users.find({}, {"_id": 0, "password_hash": 0}).sort("created_at", 1).to_list(500)
+    return docs
+
+
+@api_router.post("/users", response_model=UserPublic)
+async def create_user(payload: UserCreate, _owner: dict = Depends(require_owner)):
+    email = payload.email.lower().strip()
+    existing = await db.users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=409, detail="Email already exists")
+    doc = {
+        "id": make_id(),
+        "email": email,
+        "name": payload.name.strip(),
+        "role": payload.role,
+        "password_hash": hash_password(payload.password),
+        "created_at": now_iso(),
+    }
+    await db.users.insert_one(doc.copy())
+    return public_user(doc)
+
+
+@api_router.patch("/users/{user_id}", response_model=UserPublic)
+async def update_user(user_id: str, payload: UserUpdate, owner: dict = Depends(require_owner)):
+    target = await db.users.find_one({"id": user_id})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    updates = {}
+    if payload.name is not None:
+        updates["name"] = payload.name.strip()
+    if payload.password:
+        updates["password_hash"] = hash_password(payload.password)
+    if payload.role and payload.role != target["role"]:
+        # Demoting an owner to non-owner: only allowed by the same user on itself,
+        # and only if there's still at least one other owner left.
+        if target["role"] == "owner":
+            if owner["id"] != target["id"]:
+                raise HTTPException(status_code=403, detail="Only the owner themselves can change an owner's role")
+            other_owners = await db.users.count_documents({"role": "owner", "id": {"$ne": target["id"]}})
+            if other_owners == 0:
+                raise HTTPException(status_code=400, detail="Cannot demote the last remaining owner")
+        updates["role"] = payload.role
+
+    if not updates:
+        return public_user(dict(target))
+
+    await db.users.update_one({"id": user_id}, {"$set": updates})
+    fresh = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
+    return fresh
+
+
+@api_router.delete("/users/{user_id}")
+async def delete_user(user_id: str, owner: dict = Depends(require_owner)):
+    target = await db.users.find_one({"id": user_id}, {"_id": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # Rule: an owner can only be deleted by themselves
+    if target["role"] == "owner" and owner["id"] != target["id"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Owner accounts can only be deleted by the owner themselves",
+        )
+    # Safety: never delete the last remaining owner
+    if target["role"] == "owner":
+        other_owners = await db.users.count_documents({"role": "owner", "id": {"$ne": user_id}})
+        if other_owners == 0:
+            raise HTTPException(status_code=400, detail="Cannot delete the last remaining owner")
+
+    await db.users.delete_one({"id": user_id})
+    return {"ok": True, "deleted_id": user_id, "self_deleted": owner["id"] == user_id}
+
+
+# =====================================================================
 # Productions
 # =====================================================================
 @api_router.get("/productions", response_model=List[ProductionItem])
-async def list_productions(status: Optional[str] = None):
+async def list_productions(status: Optional[str] = None, _u: dict = Depends(get_current_user)):
     q = {}
     if status:
         q["status"] = status
@@ -141,7 +338,7 @@ async def list_productions(status: Optional[str] = None):
 
 
 @api_router.post("/productions", response_model=ProductionItem)
-async def create_production(payload: ProductionCreate):
+async def create_production(payload: ProductionCreate, _u: dict = Depends(get_current_user)):
     item = {
         "id": make_id(),
         "fabric_type": payload.fabric_type,
@@ -162,7 +359,7 @@ async def create_production(payload: ProductionCreate):
 
 
 @api_router.patch("/productions/{prod_id}/complete", response_model=ProductionItem)
-async def complete_production(prod_id: str):
+async def complete_production(prod_id: str, _u: dict = Depends(get_current_user)):
     prod = await db.productions.find_one({"id": prod_id}, {"_id": 0})
     if not prod:
         raise HTTPException(404, "Production not found")
@@ -173,7 +370,6 @@ async def complete_production(prod_id: str):
         {"id": prod_id},
         {"$set": {"status": "completed", "completed_at": completed_at}},
     )
-    # Add to warehouse pending
     stock = {
         "id": make_id(),
         "production_id": prod_id,
@@ -199,7 +395,7 @@ async def complete_production(prod_id: str):
 # Warehouse
 # =====================================================================
 @api_router.get("/warehouse/stock", response_model=List[StockItem])
-async def list_stock(status: Optional[str] = None):
+async def list_stock(status: Optional[str] = None, _u: dict = Depends(get_current_user)):
     q = {}
     if status:
         q["status"] = status
@@ -208,7 +404,7 @@ async def list_stock(status: Optional[str] = None):
 
 
 @api_router.post("/warehouse/{stock_id}/approve", response_model=StockItem)
-async def approve_stock(stock_id: str):
+async def approve_stock(stock_id: str, _u: dict = Depends(get_current_user)):
     item = await db.stock.find_one({"id": stock_id}, {"_id": 0})
     if not item:
         raise HTTPException(404, "Stock item not found")
@@ -233,13 +429,13 @@ async def approve_stock(stock_id: str):
 # Sales
 # =====================================================================
 @api_router.get("/sales-orders", response_model=List[SalesOrder])
-async def list_sales_orders():
+async def list_sales_orders(_u: dict = Depends(get_current_user)):
     docs = await db.sales_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
     return docs
 
 
 @api_router.post("/sales-orders", response_model=SalesOrder)
-async def create_sales_order(payload: SalesOrderCreate):
+async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(get_current_user)):
     count = await db.sales_orders.count_documents({})
     order_number = f"SO-{1000 + count + 1}"
     total = round(payload.unit_price * payload.quantity_rolls, 2)
@@ -256,7 +452,6 @@ async def create_sales_order(payload: SalesOrderCreate):
         "created_at": now_iso(),
     }
     await db.sales_orders.insert_one(order.copy())
-    # Create revenue transaction
     txn = {
         "id": make_id(),
         "ref": order_number,
@@ -278,7 +473,7 @@ async def create_sales_order(payload: SalesOrderCreate):
 # Accounting
 # =====================================================================
 @api_router.get("/transactions", response_model=List[Transaction])
-async def list_transactions():
+async def list_transactions(_u: dict = Depends(get_current_user)):
     docs = await db.transactions.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
     return docs
 
@@ -287,7 +482,7 @@ async def list_transactions():
 # Events feed
 # =====================================================================
 @api_router.get("/events", response_model=List[FactoryEvent])
-async def list_events(limit: int = 30):
+async def list_events(limit: int = 30, _u: dict = Depends(get_current_user)):
     docs = await db.factory_events.find({}, {"_id": 0}).sort("created_at", -1).to_list(limit)
     return docs
 
@@ -296,9 +491,8 @@ async def list_events(limit: int = 30):
 # KPI Dashboard
 # =====================================================================
 @api_router.get("/dashboard/kpi")
-async def get_kpi():
+async def get_kpi(_u: dict = Depends(get_current_user)):
     today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    # Today revenue
     revenue_cursor = db.transactions.find(
         {"type": "revenue", "created_at": {"$gte": today_start}},
         {"_id": 0, "amount": 1},
@@ -307,7 +501,6 @@ async def get_kpi():
     async for t in revenue_cursor:
         today_revenue += float(t.get("amount", 0))
 
-    # Rolls produced today
     prod_cursor = db.productions.find(
         {"status": "completed", "completed_at": {"$gte": today_start}},
         {"_id": 0, "quantity_rolls": 1},
@@ -334,19 +527,8 @@ async def get_kpi():
 # =====================================================================
 # Seed
 # =====================================================================
-SEED_FABRICS = [
-    ("Cotton", "Ivory White"),
-    ("Polyester", "Navy Blue"),
-    ("Rayon", "Emerald Green"),
-    ("Linen", "Charcoal"),
-    ("Silk", "Burgundy"),
-    ("Denim", "Indigo"),
-]
-
-
 @api_router.post("/seed")
 async def seed(force: bool = False):
-    """Idempotent seed. If data exists and force=False, return existing counts."""
     existing = await db.productions.count_documents({})
     if existing > 0 and not force:
         return {"seeded": False, "message": "Data already present"}
@@ -360,7 +542,6 @@ async def seed(force: bool = False):
 
     base_time = datetime.now(timezone.utc) - timedelta(hours=6)
 
-    # Active productions (3)
     actives = [
         {"fabric_type": "Cotton", "color": "Ivory White", "quantity_rolls": 80, "operator": "Line A"},
         {"fabric_type": "Polyester", "color": "Navy Blue", "quantity_rolls": 120, "operator": "Line B"},
@@ -378,7 +559,6 @@ async def seed(force: bool = False):
             "created_at": t,
         })
 
-    # Completed productions (2) with pending stock
     completed = [
         {"fabric_type": "Linen", "color": "Charcoal", "quantity_rolls": 50, "operator": "Line A"},
         {"fabric_type": "Denim", "color": "Indigo", "quantity_rolls": 95, "operator": "Line B"},
@@ -405,7 +585,6 @@ async def seed(force: bool = False):
             "created_at": t2,
         })
 
-    # Already in-stock items
     in_stocks = [
         {"fabric_type": "Cotton", "color": "Ivory White", "quantity_rolls": 200},
         {"fabric_type": "Silk", "color": "Burgundy", "quantity_rolls": 40},
@@ -419,7 +598,6 @@ async def seed(force: bool = False):
             "created_at": t, "approved_at": t,
         })
 
-    # Sales orders + transactions
     customers = [
         ("PT Bumi Tekstil", "Cotton", "Ivory White", 30, 250000.0),
         ("CV Sandang Jaya", "Polyester", "Navy Blue", 50, 180000.0),
@@ -450,7 +628,6 @@ async def seed(force: bool = False):
             "created_at": t,
         })
 
-    # An expense
     await db.transactions.insert_one({
         "id": make_id(), "ref": "EXP-001",
         "description": "Raw cotton procurement",
@@ -466,7 +643,6 @@ async def root():
     return {"service": "Textile ERP API", "status": "ok"}
 
 
-# Include the router in the main app
 app.include_router(api_router)
 
 app.add_middleware(
@@ -482,6 +658,59 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+
+# =====================================================================
+# Startup: seed default owner + indexes
+# =====================================================================
+@app.on_event("startup")
+async def startup():
+    try:
+        await db.users.create_index("email", unique=True)
+    except Exception as e:
+        logger.warning(f"index create: {e}")
+
+    admin_email = os.environ.get("ADMIN_EMAIL", "owner@textila.id").lower().strip()
+    admin_password = os.environ.get("ADMIN_PASSWORD", "Owner@2026")
+    admin_name = os.environ.get("ADMIN_NAME", "Andini Pratama")
+
+    existing = await db.users.find_one({"email": admin_email})
+    if existing is None:
+        await db.users.insert_one({
+            "id": make_id(),
+            "email": admin_email,
+            "name": admin_name,
+            "role": "owner",
+            "password_hash": hash_password(admin_password),
+            "created_at": now_iso(),
+        })
+        logger.info(f"Seeded default owner: {admin_email}")
+    else:
+        # Keep password in sync with .env so the dev/test creds always work
+        if not verify_password(admin_password, existing.get("password_hash", "")):
+            await db.users.update_one(
+                {"email": admin_email},
+                {"$set": {"password_hash": hash_password(admin_password)}},
+            )
+            logger.info("Updated default owner password to match .env")
+
+    # Optional sample non-owner users for the role demo
+    sample_users = [
+        {"email": "production@textila.id", "name": "Budi Santoso",  "role": "production",  "password": "Demo@2026"},
+        {"email": "warehouse@textila.id",  "name": "Siti Rahma",    "role": "warehouse",   "password": "Demo@2026"},
+        {"email": "sales@textila.id",      "name": "Rizky Wijaya",  "role": "sales",       "password": "Demo@2026"},
+        {"email": "accounting@textila.id", "name": "Putri Indah",   "role": "accounting",  "password": "Demo@2026"},
+    ]
+    for su in sample_users:
+        if await db.users.find_one({"email": su["email"]}) is None:
+            await db.users.insert_one({
+                "id": make_id(),
+                "email": su["email"],
+                "name": su["name"],
+                "role": su["role"],
+                "password_hash": hash_password(su["password"]),
+                "created_at": now_iso(),
+            })
 
 
 @app.on_event("shutdown")

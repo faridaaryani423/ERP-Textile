@@ -7,6 +7,7 @@ import Production from "../../pages/Production";
 import Warehouse from "../../pages/Warehouse";
 import Sales from "../../pages/Sales";
 import Accounting from "../../pages/Accounting";
+import UserAdmin from "../../pages/UserAdmin";
 
 const DEFAULT_SECTION = {
   owner: "dashboard",
@@ -21,7 +22,6 @@ export default function MainLayout() {
   const [activeSection, setActiveSection] = useState(DEFAULT_SECTION[role]);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  // Reset section when role changes
   useEffect(() => {
     setActiveSection(DEFAULT_SECTION[role] || "dashboard");
   }, [role]);
@@ -39,6 +39,7 @@ export default function MainLayout() {
         </div>
       );
     }
+    if (role === "owner" && activeSection === "users") return <UserAdmin />;
     switch (role) {
       case "owner":      return <OwnerDashboard activeSection={activeSection} />;
       case "production": return <Production activeSection={activeSection} />;
