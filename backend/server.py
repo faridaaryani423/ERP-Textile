@@ -25,7 +25,9 @@ api_router = APIRouter(prefix="/api")
 
 JWT_ALGORITHM = "HS256"
 JWT_TTL_HOURS = 24
-ROLES_LIST = ["owner", "production", "warehouse", "sales", "accounting"]
+
+ALL_ROLES = ["owner", "production", "warehouse", "purchasing", "sales", "accounting"]
+RoleType = Literal["owner", "production", "warehouse", "purchasing", "sales", "accounting"]
 
 
 # =====================================================================
@@ -39,18 +41,20 @@ def make_id() -> str:
     return str(uuid.uuid4())
 
 
-def clean(doc: Optional[dict]) -> Optional[dict]:
+def clean(doc):
     if doc and "_id" in doc:
         doc.pop("_id", None)
     return doc
 
 
 def public_user(u: dict) -> dict:
-    """Strip password_hash + _id from a user document."""
     if not u:
         return u
     u.pop("_id", None)
     u.pop("password_hash", None)
+    u.pop("role", None)  # legacy single-role field
+    if "roles" not in u:
+        u["roles"] = []
     return u
 
 
@@ -69,11 +73,11 @@ def jwt_secret() -> str:
     return os.environ["JWT_SECRET"]
 
 
-def create_access_token(user_id: str, email: str, role: str) -> str:
+def create_access_token(user_id: str, email: str, roles: List[str]) -> str:
     payload = {
         "sub": user_id,
         "email": email,
-        "role": role,
+        "roles": roles,
         "type": "access",
         "exp": datetime.now(timezone.utc) + timedelta(hours=JWT_TTL_HOURS),
     }
@@ -107,6 +111,9 @@ async def get_current_user(request: Request) -> dict:
         user = await db.users.find_one({"id": payload["sub"]}, {"_id": 0, "password_hash": 0})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
+        # Normalize: ensure roles is a list
+        if "roles" not in user:
+            user["roles"] = [user.get("role", "owner")] if user.get("role") else []
         return user
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
@@ -115,9 +122,14 @@ async def get_current_user(request: Request) -> dict:
 
 
 async def require_owner(user: dict = Depends(get_current_user)) -> dict:
-    if user.get("role") != "owner":
+    if "owner" not in (user.get("roles") or []):
         raise HTTPException(status_code=403, detail="Owner role required")
     return user
+
+
+def has_role(user: dict, *roles: str) -> bool:
+    user_roles = set(user.get("roles") or [])
+    return bool(user_roles.intersection(roles))
 
 
 # =====================================================================
@@ -132,12 +144,12 @@ class UserCreate(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6)
     name: str
-    role: Literal["owner", "production", "warehouse", "sales", "accounting"]
+    roles: List[RoleType] = Field(min_length=1)
 
 
 class UserUpdate(BaseModel):
     name: Optional[str] = None
-    role: Optional[Literal["owner", "production", "warehouse", "sales", "accounting"]] = None
+    roles: Optional[List[RoleType]] = None
     password: Optional[str] = Field(default=None, min_length=6)
 
 
@@ -146,7 +158,7 @@ class UserPublic(BaseModel):
     id: str
     email: EmailStr
     name: str
-    role: str
+    roles: List[str]
     created_at: str
 
 
@@ -187,6 +199,11 @@ class SalesOrderCreate(BaseModel):
     color: str
     quantity_rolls: int
     unit_price: float
+    payment_due_date: Optional[str] = None  # YYYY-MM-DD
+
+
+class PaymentUpdate(BaseModel):
+    amount_paid: float = Field(ge=0)
 
 
 class SalesOrder(BaseModel):
@@ -199,7 +216,34 @@ class SalesOrder(BaseModel):
     quantity_rolls: int
     unit_price: float
     total: float
-    status: Literal["pending", "fulfilled"]
+    amount_paid: float = 0
+    payment_due_date: Optional[str] = None
+    status: Literal["pending", "partial", "paid"]
+    created_at: str
+
+
+class PurchaseOrderCreate(BaseModel):
+    supplier: str
+    item_description: str
+    quantity: float = Field(gt=0)
+    unit: Optional[str] = "kg"
+    unit_price: float = Field(gt=0)
+    payment_due_date: Optional[str] = None
+
+
+class PurchaseOrder(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    po_number: str
+    supplier: str
+    item_description: str
+    quantity: float
+    unit: str
+    unit_price: float
+    total: float
+    amount_paid: float
+    payment_due_date: Optional[str] = None
+    status: Literal["pending", "partial", "paid"]
     created_at: str
 
 
@@ -222,6 +266,12 @@ class FactoryEvent(BaseModel):
     created_at: str
 
 
+def derive_status(amount_paid: float, total: float) -> str:
+    if amount_paid >= total: return "paid"
+    if amount_paid > 0: return "partial"
+    return "pending"
+
+
 # =====================================================================
 # Auth endpoints
 # =====================================================================
@@ -231,7 +281,8 @@ async def login(payload: LoginPayload):
     user = await db.users.find_one({"email": email})
     if not user or not verify_password(payload.password, user.get("password_hash", "")):
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    token = create_access_token(user["id"], user["email"], user["role"])
+    roles = user.get("roles") or [user.get("role", "owner")]
+    token = create_access_token(user["id"], user["email"], roles)
     return {"access_token": token, "token_type": "bearer", "user": public_user(dict(user))}
 
 
@@ -242,7 +293,6 @@ async def me(user: dict = Depends(get_current_user)):
 
 @api_router.post("/auth/logout")
 async def logout(user: dict = Depends(get_current_user)):
-    # Stateless JWT; client just drops the token.
     return {"ok": True}
 
 
@@ -252,6 +302,10 @@ async def logout(user: dict = Depends(get_current_user)):
 @api_router.get("/users", response_model=List[UserPublic])
 async def list_users(_owner: dict = Depends(require_owner)):
     docs = await db.users.find({}, {"_id": 0, "password_hash": 0}).sort("created_at", 1).to_list(500)
+    for d in docs:
+        if "roles" not in d:
+            d["roles"] = [d.get("role", "owner")] if d.get("role") else []
+        d.pop("role", None)
     return docs
 
 
@@ -261,11 +315,14 @@ async def create_user(payload: UserCreate, _owner: dict = Depends(require_owner)
     existing = await db.users.find_one({"email": email})
     if existing:
         raise HTTPException(status_code=409, detail="Email already exists")
+    roles = list(dict.fromkeys(payload.roles))  # dedupe, preserve order
+    if not roles:
+        raise HTTPException(status_code=400, detail="At least one role is required")
     doc = {
         "id": make_id(),
         "email": email,
         "name": payload.name.strip(),
-        "role": payload.role,
+        "roles": roles,
         "password_hash": hash_password(payload.password),
         "created_at": now_iso(),
     }
@@ -278,28 +335,42 @@ async def update_user(user_id: str, payload: UserUpdate, owner: dict = Depends(r
     target = await db.users.find_one({"id": user_id})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
+    target_roles = target.get("roles") or [target.get("role", "owner")]
 
     updates = {}
+    unsets = {}
     if payload.name is not None:
         updates["name"] = payload.name.strip()
     if payload.password:
         updates["password_hash"] = hash_password(payload.password)
-    if payload.role and payload.role != target["role"]:
-        # Demoting an owner to non-owner: only allowed by the same user on itself,
-        # and only if there's still at least one other owner left.
-        if target["role"] == "owner":
+
+    if payload.roles is not None:
+        new_roles = list(dict.fromkeys(payload.roles))
+        if not new_roles:
+            raise HTTPException(status_code=400, detail="At least one role is required")
+        target_is_owner = "owner" in target_roles
+        new_is_owner = "owner" in new_roles
+        # Removing the owner role from someone else is forbidden — only self may demote
+        if target_is_owner and not new_is_owner:
             if owner["id"] != target["id"]:
-                raise HTTPException(status_code=403, detail="Only the owner themselves can change an owner's role")
-            other_owners = await db.users.count_documents({"role": "owner", "id": {"$ne": target["id"]}})
+                raise HTTPException(status_code=403, detail="Only the owner themselves can remove their own owner role")
+            other_owners = await db.users.count_documents({"roles": "owner", "id": {"$ne": target["id"]}})
             if other_owners == 0:
                 raise HTTPException(status_code=400, detail="Cannot demote the last remaining owner")
-        updates["role"] = payload.role
+        updates["roles"] = new_roles
+        unsets["role"] = ""  # drop legacy
 
-    if not updates:
+    if not updates and not unsets:
         return public_user(dict(target))
 
-    await db.users.update_one({"id": user_id}, {"$set": updates})
+    op = {}
+    if updates: op["$set"] = updates
+    if unsets: op["$unset"] = unsets
+    await db.users.update_one({"id": user_id}, op)
     fresh = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
+    if "roles" not in fresh:
+        fresh["roles"] = [fresh.get("role", "owner")]
+    fresh.pop("role", None)
     return fresh
 
 
@@ -308,16 +379,17 @@ async def delete_user(user_id: str, owner: dict = Depends(require_owner)):
     target = await db.users.find_one({"id": user_id}, {"_id": 0})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
+    target_roles = target.get("roles") or [target.get("role", "owner")]
+    is_owner_user = "owner" in target_roles
 
-    # Rule: an owner can only be deleted by themselves
-    if target["role"] == "owner" and owner["id"] != target["id"]:
+    # Rule: an owner user can ONLY be deleted by themselves
+    if is_owner_user and owner["id"] != target["id"]:
         raise HTTPException(
             status_code=403,
             detail="Owner accounts can only be deleted by the owner themselves",
         )
-    # Safety: never delete the last remaining owner
-    if target["role"] == "owner":
-        other_owners = await db.users.count_documents({"role": "owner", "id": {"$ne": user_id}})
+    if is_owner_user:
+        other_owners = await db.users.count_documents({"roles": "owner", "id": {"$ne": user_id}})
         if other_owners == 0:
             raise HTTPException(status_code=400, detail="Cannot delete the last remaining owner")
 
@@ -431,6 +503,14 @@ async def approve_stock(stock_id: str, _u: dict = Depends(get_current_user)):
 @api_router.get("/sales-orders", response_model=List[SalesOrder])
 async def list_sales_orders(_u: dict = Depends(get_current_user)):
     docs = await db.sales_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    # Backfill new fields for legacy docs
+    for d in docs:
+        d.setdefault("amount_paid", d.get("total", 0) if d.get("status") in ("fulfilled", "paid") else 0)
+        d.setdefault("payment_due_date", None)
+        if d.get("status") == "fulfilled":
+            d["status"] = "paid"
+        if d.get("status") not in ("pending", "partial", "paid"):
+            d["status"] = derive_status(d["amount_paid"], d["total"])
     return docs
 
 
@@ -448,25 +528,120 @@ async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(get_c
         "quantity_rolls": int(payload.quantity_rolls),
         "unit_price": float(payload.unit_price),
         "total": total,
+        "amount_paid": 0.0,
+        "payment_due_date": payload.payment_due_date,
         "status": "pending",
         "created_at": now_iso(),
     }
     await db.sales_orders.insert_one(order.copy())
-    txn = {
-        "id": make_id(),
-        "ref": order_number,
-        "description": f"Sales order to {payload.customer}",
-        "type": "revenue",
-        "amount": total,
-        "created_at": order["created_at"],
-    }
-    await db.transactions.insert_one(txn.copy())
     await add_event(
         "sales_order_created",
         f"New sales order {order_number} from {payload.customer} — Rp {total:,.0f}",
         {"order_id": order["id"]},
     )
     return clean(order)
+
+
+@api_router.patch("/sales-orders/{order_id}/payment", response_model=SalesOrder)
+async def update_sales_payment(order_id: str, payload: PaymentUpdate, _u: dict = Depends(get_current_user)):
+    order = await db.sales_orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
+        raise HTTPException(404, "Sales order not found")
+    amount_paid = min(float(payload.amount_paid), float(order["total"]))
+    prev_paid = float(order.get("amount_paid", 0))
+    delta = round(amount_paid - prev_paid, 2)
+    status = derive_status(amount_paid, order["total"])
+    await db.sales_orders.update_one(
+        {"id": order_id},
+        {"$set": {"amount_paid": amount_paid, "status": status}},
+    )
+    if delta > 0:
+        # Record an incoming revenue transaction for the payment received
+        await db.transactions.insert_one({
+            "id": make_id(),
+            "ref": order["order_number"],
+            "description": f"Payment received from {order['customer']}",
+            "type": "revenue",
+            "amount": delta,
+            "created_at": now_iso(),
+        })
+        await add_event(
+            "sales_payment_received",
+            f"Payment received {order['order_number']} — Rp {delta:,.0f}",
+            {"order_id": order_id, "amount": delta},
+        )
+    order["amount_paid"] = amount_paid
+    order["status"] = status
+    return clean(order)
+
+
+# =====================================================================
+# Purchasing
+# =====================================================================
+@api_router.get("/purchase-orders", response_model=List[PurchaseOrder])
+async def list_purchase_orders(_u: dict = Depends(get_current_user)):
+    docs = await db.purchase_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return docs
+
+
+@api_router.post("/purchase-orders", response_model=PurchaseOrder)
+async def create_purchase_order(payload: PurchaseOrderCreate, _u: dict = Depends(get_current_user)):
+    count = await db.purchase_orders.count_documents({})
+    po_number = f"PO-{2000 + count + 1}"
+    total = round(payload.unit_price * payload.quantity, 2)
+    po = {
+        "id": make_id(),
+        "po_number": po_number,
+        "supplier": payload.supplier.strip(),
+        "item_description": payload.item_description.strip(),
+        "quantity": float(payload.quantity),
+        "unit": payload.unit or "kg",
+        "unit_price": float(payload.unit_price),
+        "total": total,
+        "amount_paid": 0.0,
+        "payment_due_date": payload.payment_due_date,
+        "status": "pending",
+        "created_at": now_iso(),
+    }
+    await db.purchase_orders.insert_one(po.copy())
+    await add_event(
+        "purchase_order_created",
+        f"PO {po_number} raised to {po['supplier']} — Rp {total:,.0f}",
+        {"po_id": po["id"]},
+    )
+    return clean(po)
+
+
+@api_router.patch("/purchase-orders/{po_id}/payment", response_model=PurchaseOrder)
+async def update_purchase_payment(po_id: str, payload: PaymentUpdate, _u: dict = Depends(get_current_user)):
+    po = await db.purchase_orders.find_one({"id": po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(404, "Purchase order not found")
+    amount_paid = min(float(payload.amount_paid), float(po["total"]))
+    prev_paid = float(po.get("amount_paid", 0))
+    delta = round(amount_paid - prev_paid, 2)
+    status = derive_status(amount_paid, po["total"])
+    await db.purchase_orders.update_one(
+        {"id": po_id},
+        {"$set": {"amount_paid": amount_paid, "status": status}},
+    )
+    if delta > 0:
+        await db.transactions.insert_one({
+            "id": make_id(),
+            "ref": po["po_number"],
+            "description": f"Payment to supplier {po['supplier']}",
+            "type": "expense",
+            "amount": delta,
+            "created_at": now_iso(),
+        })
+        await add_event(
+            "purchase_payment_sent",
+            f"Payment sent to {po['supplier']} {po['po_number']} — Rp {delta:,.0f}",
+            {"po_id": po_id, "amount": delta},
+        )
+    po["amount_paid"] = amount_paid
+    po["status"] = status
+    return clean(po)
 
 
 # =====================================================================
@@ -478,8 +653,30 @@ async def list_transactions(_u: dict = Depends(get_current_user)):
     return docs
 
 
+@api_router.get("/accounting/receivables")
+async def receivables(_u: dict = Depends(get_current_user)):
+    """Pending payments FROM clients — marked as 'debt' (piutang) per user terminology."""
+    orders = await db.sales_orders.find(
+        {"$expr": {"$lt": ["$amount_paid", "$total"]}},
+        {"_id": 0},
+    ).sort("payment_due_date", 1).to_list(500)
+    total_outstanding = sum(float(o["total"]) - float(o.get("amount_paid", 0)) for o in orders)
+    return {"items": orders, "total_outstanding": round(total_outstanding, 2), "count": len(orders)}
+
+
+@api_router.get("/accounting/payables")
+async def payables(_u: dict = Depends(get_current_user)):
+    """Pending payments TO suppliers — marked as 'credit' (hutang) per user terminology."""
+    pos = await db.purchase_orders.find(
+        {"$expr": {"$lt": ["$amount_paid", "$total"]}},
+        {"_id": 0},
+    ).sort("payment_due_date", 1).to_list(500)
+    total_outstanding = sum(float(p["total"]) - float(p.get("amount_paid", 0)) for p in pos)
+    return {"items": pos, "total_outstanding": round(total_outstanding, 2), "count": len(pos)}
+
+
 # =====================================================================
-# Events feed
+# Events
 # =====================================================================
 @api_router.get("/events", response_model=List[FactoryEvent])
 async def list_events(limit: int = 30, _u: dict = Depends(get_current_user)):
@@ -512,7 +709,15 @@ async def get_kpi(_u: dict = Depends(get_current_user)):
     pending_stock = await db.stock.count_documents({"status": "pending"})
     active_production = await db.productions.count_documents({"status": "active"})
     in_stock_count = await db.stock.count_documents({"status": "in_stock"})
-    pending_orders = await db.sales_orders.count_documents({"status": "pending"})
+    pending_orders = await db.sales_orders.count_documents({"status": {"$in": ["pending", "partial"]}})
+
+    # Receivables / Payables totals
+    total_receivables = 0.0
+    async for o in db.sales_orders.find({"$expr": {"$lt": ["$amount_paid", "$total"]}}, {"_id": 0, "total": 1, "amount_paid": 1}):
+        total_receivables += float(o["total"]) - float(o.get("amount_paid", 0))
+    total_payables = 0.0
+    async for p in db.purchase_orders.find({"$expr": {"$lt": ["$amount_paid", "$total"]}}, {"_id": 0, "total": 1, "amount_paid": 1}):
+        total_payables += float(p["total"]) - float(p.get("amount_paid", 0))
 
     return {
         "today_revenue": today_revenue,
@@ -521,11 +726,13 @@ async def get_kpi(_u: dict = Depends(get_current_user)):
         "active_production": active_production,
         "in_stock_count": in_stock_count,
         "pending_orders": pending_orders,
+        "total_receivables": round(total_receivables, 2),
+        "total_payables": round(total_payables, 2),
     }
 
 
 # =====================================================================
-# Seed
+# Seed (idempotent)
 # =====================================================================
 @api_router.post("/seed")
 async def seed(force: bool = False):
@@ -539,8 +746,10 @@ async def seed(force: bool = False):
         await db.sales_orders.delete_many({})
         await db.transactions.delete_many({})
         await db.factory_events.delete_many({})
+        await db.purchase_orders.delete_many({})
 
     base_time = datetime.now(timezone.utc) - timedelta(hours=6)
+    today = datetime.now(timezone.utc).date()
 
     actives = [
         {"fabric_type": "Cotton", "color": "Ivory White", "quantity_rolls": 80, "operator": "Line A"},
@@ -552,11 +761,9 @@ async def seed(force: bool = False):
         doc = {"id": make_id(), **a, "status": "active", "created_at": t, "completed_at": None}
         await db.productions.insert_one(doc.copy())
         await db.factory_events.insert_one({
-            "id": make_id(),
-            "kind": "production_started",
+            "id": make_id(), "kind": "production_started",
             "message": f"Production started: {a['quantity_rolls']} rolls of {a['color']} {a['fabric_type']}",
-            "meta": {"production_id": doc["id"]},
-            "created_at": t,
+            "meta": {"production_id": doc["id"]}, "created_at": t,
         })
 
     completed = [
@@ -567,22 +774,16 @@ async def seed(force: bool = False):
         t1 = (base_time + timedelta(hours=1, minutes=10 * i)).isoformat()
         t2 = (base_time + timedelta(hours=3, minutes=10 * i)).isoformat()
         pid = make_id()
-        await db.productions.insert_one({
-            "id": pid, **c, "status": "completed", "created_at": t1, "completed_at": t2,
-        })
+        await db.productions.insert_one({"id": pid, **c, "status": "completed", "created_at": t1, "completed_at": t2})
         sid = make_id()
         await db.stock.insert_one({
-            "id": sid, "production_id": pid,
-            "fabric_type": c["fabric_type"], "color": c["color"],
-            "quantity_rolls": c["quantity_rolls"], "status": "pending",
-            "created_at": t2, "approved_at": None,
+            "id": sid, "production_id": pid, "fabric_type": c["fabric_type"], "color": c["color"],
+            "quantity_rolls": c["quantity_rolls"], "status": "pending", "created_at": t2, "approved_at": None,
         })
         await db.factory_events.insert_one({
-            "id": make_id(),
-            "kind": "production_completed",
+            "id": make_id(), "kind": "production_completed",
             "message": f"Production completed {c['quantity_rolls']} rolls of {c['color']} {c['fabric_type']}",
-            "meta": {"production_id": pid, "stock_id": sid},
-            "created_at": t2,
+            "meta": {"production_id": pid, "stock_id": sid}, "created_at": t2,
         })
 
     in_stocks = [
@@ -593,47 +794,77 @@ async def seed(force: bool = False):
     for i, s in enumerate(in_stocks):
         t = (base_time + timedelta(hours=2, minutes=20 * i)).isoformat()
         await db.stock.insert_one({
-            "id": make_id(), "production_id": None,
-            **s, "status": "in_stock",
+            "id": make_id(), "production_id": None, **s, "status": "in_stock",
             "created_at": t, "approved_at": t,
         })
 
+    # Sales orders with varied payment status + deadlines
     customers = [
-        ("PT Bumi Tekstil", "Cotton", "Ivory White", 30, 250000.0),
-        ("CV Sandang Jaya", "Polyester", "Navy Blue", 50, 180000.0),
-        ("Toko Kain Sari", "Silk", "Burgundy", 12, 850000.0),
+        ("PT Bumi Tekstil",  "Cotton",    "Ivory White",    30, 250000.0,  7,  1.0),  # fully paid
+        ("CV Sandang Jaya",  "Polyester", "Navy Blue",      50, 180000.0,  3,  0.4),  # partial, due soon
+        ("Toko Kain Sari",   "Silk",      "Burgundy",       12, 850000.0, -2,  0.0),  # LATE
+        ("PT Mode Indah",    "Rayon",     "Emerald Green",  25, 220000.0, 14,  0.0),  # pending, on time
     ]
-    for i, (cust, ft, col, qty, price) in enumerate(customers):
+    for i, (cust, ft, col, qty, price, days_offset, paid_ratio) in enumerate(customers):
         t = (base_time + timedelta(hours=4, minutes=15 * i)).isoformat()
         total = qty * price
+        amount_paid = round(total * paid_ratio, 2)
         order_no = f"SO-{1001 + i}"
         oid = make_id()
+        due = (today + timedelta(days=days_offset)).isoformat()
         await db.sales_orders.insert_one({
             "id": oid, "order_number": order_no, "customer": cust,
             "fabric_type": ft, "color": col, "quantity_rolls": qty,
             "unit_price": price, "total": total,
-            "status": "fulfilled" if i == 0 else "pending",
+            "amount_paid": amount_paid,
+            "payment_due_date": due,
+            "status": derive_status(amount_paid, total),
             "created_at": t,
         })
-        await db.transactions.insert_one({
-            "id": make_id(), "ref": order_no,
-            "description": f"Sales order to {cust}",
-            "type": "revenue", "amount": total, "created_at": t,
-        })
+        if amount_paid > 0:
+            await db.transactions.insert_one({
+                "id": make_id(), "ref": order_no,
+                "description": f"Payment received from {cust}",
+                "type": "revenue", "amount": amount_paid, "created_at": t,
+            })
         await db.factory_events.insert_one({
-            "id": make_id(),
-            "kind": "sales_order_created",
+            "id": make_id(), "kind": "sales_order_created",
             "message": f"New sales order {order_no} from {cust} — Rp {total:,.0f}",
-            "meta": {"order_id": oid},
-            "created_at": t,
+            "meta": {"order_id": oid}, "created_at": t,
         })
 
-    await db.transactions.insert_one({
-        "id": make_id(), "ref": "EXP-001",
-        "description": "Raw cotton procurement",
-        "type": "expense", "amount": 4500000.0,
-        "created_at": (base_time + timedelta(hours=5)).isoformat(),
-    })
+    # Purchase orders (purchasing dept procuring raw materials)
+    suppliers = [
+        ("PT Serat Nusantara",  "Raw cotton bales",     500.0, "kg", 35000.0, 10,  0.0),  # pending
+        ("CV Benang Mas",       "Polyester yarn",       800.0, "kg", 28000.0,  4,  0.5),  # partial, due soon
+        ("UD Pewarna Tekstil",  "Reactive dyes (mix)",   80.0, "kg", 180000.0, -3, 0.2),  # LATE
+        ("PT Kimia Sandang",    "Sodium hydroxide",     250.0, "kg", 22000.0, 21,  1.0),  # paid
+    ]
+    for i, (sup, item, qty, unit, price, days_offset, paid_ratio) in enumerate(suppliers):
+        t = (base_time - timedelta(hours=6, minutes=20 * i)).isoformat()
+        total = qty * price
+        amount_paid = round(total * paid_ratio, 2)
+        po_no = f"PO-{2001 + i}"
+        due = (today + timedelta(days=days_offset)).isoformat()
+        pid = make_id()
+        await db.purchase_orders.insert_one({
+            "id": pid, "po_number": po_no, "supplier": sup,
+            "item_description": item, "quantity": qty, "unit": unit,
+            "unit_price": price, "total": total, "amount_paid": amount_paid,
+            "payment_due_date": due, "status": derive_status(amount_paid, total),
+            "created_at": t,
+        })
+        if amount_paid > 0:
+            await db.transactions.insert_one({
+                "id": make_id(), "ref": po_no,
+                "description": f"Payment to supplier {sup}",
+                "type": "expense", "amount": amount_paid, "created_at": t,
+            })
+        await db.factory_events.insert_one({
+            "id": make_id(), "kind": "purchase_order_created",
+            "message": f"PO {po_no} raised to {sup} — Rp {total:,.0f}",
+            "meta": {"po_id": pid}, "created_at": t,
+        })
 
     return {"seeded": True, "message": "Seed data inserted"}
 
@@ -661,7 +892,7 @@ logger = logging.getLogger(__name__)
 
 
 # =====================================================================
-# Startup: seed default owner + indexes
+# Startup: indexes + seed default users + role migration
 # =====================================================================
 @app.on_event("startup")
 async def startup():
@@ -669,6 +900,14 @@ async def startup():
         await db.users.create_index("email", unique=True)
     except Exception as e:
         logger.warning(f"index create: {e}")
+
+    # Migrate legacy single-role users to roles array
+    legacy_cursor = db.users.find({"roles": {"$exists": False}})
+    async for u in legacy_cursor:
+        await db.users.update_one(
+            {"_id": u["_id"]},
+            {"$set": {"roles": [u.get("role", "owner")]}, "$unset": {"role": ""}},
+        )
 
     admin_email = os.environ.get("ADMIN_EMAIL", "owner@textila.id").lower().strip()
     admin_password = os.environ.get("ADMIN_PASSWORD", "Owner@2026")
@@ -680,13 +919,12 @@ async def startup():
             "id": make_id(),
             "email": admin_email,
             "name": admin_name,
-            "role": "owner",
+            "roles": ["owner"],
             "password_hash": hash_password(admin_password),
             "created_at": now_iso(),
         })
         logger.info(f"Seeded default owner: {admin_email}")
     else:
-        # Keep password in sync with .env so the dev/test creds always work
         if not verify_password(admin_password, existing.get("password_hash", "")):
             await db.users.update_one(
                 {"email": admin_email},
@@ -694,12 +932,13 @@ async def startup():
             )
             logger.info("Updated default owner password to match .env")
 
-    # Optional sample non-owner users for the role demo
     sample_users = [
-        {"email": "production@textila.id", "name": "Budi Santoso",  "role": "production",  "password": "Demo@2026"},
-        {"email": "warehouse@textila.id",  "name": "Siti Rahma",    "role": "warehouse",   "password": "Demo@2026"},
-        {"email": "sales@textila.id",      "name": "Rizky Wijaya",  "role": "sales",       "password": "Demo@2026"},
-        {"email": "accounting@textila.id", "name": "Putri Indah",   "role": "accounting",  "password": "Demo@2026"},
+        {"email": "production@textila.id", "name": "Budi Santoso",   "roles": ["production"],              "password": "Demo@2026"},
+        {"email": "warehouse@textila.id",  "name": "Siti Rahma",     "roles": ["warehouse"],               "password": "Demo@2026"},
+        {"email": "purchasing@textila.id", "name": "Dewi Lestari",   "roles": ["purchasing"],              "password": "Demo@2026"},
+        {"email": "sales@textila.id",      "name": "Rizky Wijaya",   "roles": ["sales"],                   "password": "Demo@2026"},
+        {"email": "accounting@textila.id", "name": "Putri Indah",    "roles": ["accounting"],              "password": "Demo@2026"},
+        {"email": "supervisor@textila.id", "name": "Joko Supervisor","roles": ["production", "warehouse"], "password": "Demo@2026"},
     ]
     for su in sample_users:
         if await db.users.find_one({"email": su["email"]}) is None:
@@ -707,7 +946,7 @@ async def startup():
                 "id": make_id(),
                 "email": su["email"],
                 "name": su["name"],
-                "role": su["role"],
+                "roles": su["roles"],
                 "password_hash": hash_password(su["password"]),
                 "created_at": now_iso(),
             })

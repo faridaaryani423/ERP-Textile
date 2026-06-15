@@ -6,9 +6,7 @@ import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { Button } from "../components/ui/button";
 import { Label } from "../components/ui/label";
-import {
-  Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
-} from "../components/ui/select";
+import { Checkbox } from "../components/ui/checkbox";
 import {
   AlertDialog, AlertDialogTrigger, AlertDialogContent,
   AlertDialogHeader, AlertDialogTitle, AlertDialogDescription,
@@ -23,18 +21,13 @@ const ROLE_OPTIONS = [
   { value: "owner",      en: "Owner",      id: "Pemilik" },
   { value: "production", en: "Production", id: "Produksi" },
   { value: "warehouse",  en: "Warehouse",  id: "Gudang" },
+  { value: "purchasing", en: "Purchasing", id: "Pembelian" },
   { value: "sales",      en: "Sales",      id: "Penjualan" },
   { value: "accounting", en: "Accounting", id: "Akuntansi" },
 ];
 
-function roleLabel(r) {
-  const f = ROLE_OPTIONS.find((x) => x.value === r);
-  return f ? f.en : r;
-}
-function roleLabelId(r) {
-  const f = ROLE_OPTIONS.find((x) => x.value === r);
-  return f ? f.id : r;
-}
+const roleLabel = (r) => ROLE_OPTIONS.find((x) => x.value === r)?.en || r;
+const roleLabelId = (r) => ROLE_OPTIONS.find((x) => x.value === r)?.id || r;
 
 export default function UserAdmin() {
   const { user: me, refreshMe } = useAuth();
@@ -45,7 +38,7 @@ export default function UserAdmin() {
     try {
       const list = await api.listUsers();
       setUsers(list);
-    } catch (e) {
+    } catch (_e) {
       toast.error("Failed to load users");
     } finally {
       setLoading(false);
@@ -54,35 +47,36 @@ export default function UserAdmin() {
 
   useEffect(() => { load(); }, [load]);
 
-  // ---- Create / Edit dialog state
   const [editOpen, setEditOpen] = useState(false);
-  const [editing, setEditing] = useState(null); // null = create, object = edit
-  const [form, setForm] = useState({ email: "", name: "", role: "production", password: "" });
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState({ email: "", name: "", roles: ["production"], password: "" });
   const [submitting, setSubmitting] = useState(false);
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ email: "", name: "", role: "production", password: "" });
+    setForm({ email: "", name: "", roles: ["production"], password: "" });
     setEditOpen(true);
   };
   const openEdit = (u) => {
     setEditing(u);
-    setForm({ email: u.email, name: u.name, role: u.role, password: "" });
+    setForm({ email: u.email, name: u.name, roles: [...(u.roles || [])], password: "" });
     setEditOpen(true);
+  };
+
+  const toggleRole = (r) => {
+    setForm((f) => {
+      const has = f.roles.includes(r);
+      const next = has ? f.roles.filter((x) => x !== r) : [...f.roles, r];
+      return { ...f, roles: next };
+    });
   };
 
   const onSubmit = async (e) => {
     e.preventDefault();
+    if (form.roles.length === 0) { toast.error("Assign at least one role"); return; }
     if (!editing) {
-      // Create
-      if (!form.email || !form.name || !form.password) {
-        toast.error("Email, name and password are required");
-        return;
-      }
-      if (form.password.length < 6) {
-        toast.error("Password must be at least 6 characters");
-        return;
-      }
+      if (!form.email || !form.name || !form.password) { toast.error("Email, name and password are required"); return; }
+      if (form.password.length < 6) { toast.error("Password must be at least 6 characters"); return; }
       setSubmitting(true);
       try {
         await api.createUser(form);
@@ -91,14 +85,13 @@ export default function UserAdmin() {
         await load();
       } catch (err) {
         toast.error(err?.response?.data?.detail || "Failed to create user");
-      } finally {
-        setSubmitting(false);
-      }
+      } finally { setSubmitting(false); }
     } else {
-      // Edit
       const patch = {};
       if (form.name && form.name !== editing.name) patch.name = form.name;
-      if (form.role && form.role !== editing.role) patch.role = form.role;
+      const prevRoles = [...(editing.roles || [])].sort().join(",");
+      const newRoles = [...form.roles].sort().join(",");
+      if (newRoles !== prevRoles) patch.roles = form.roles;
       if (form.password) {
         if (form.password.length < 6) { toast.error("Password must be at least 6 characters"); return; }
         patch.password = form.password;
@@ -113,24 +106,18 @@ export default function UserAdmin() {
         if (editing.id === me.id) await refreshMe();
       } catch (err) {
         toast.error(err?.response?.data?.detail || "Failed to update user");
-      } finally {
-        setSubmitting(false);
-      }
+      } finally { setSubmitting(false); }
     }
   };
 
-  // ---- Delete state
   const [deletingId, setDeletingId] = useState(null);
-
   const onDelete = async (u) => {
     setDeletingId(u.id);
     try {
       const res = await api.deleteUser(u.id);
       toast.success(`User deleted: ${u.email}`);
       if (res.self_deleted) {
-        // We just deleted ourselves — log out
         toast.info("You deleted your own account — logging out.");
-        // small delay so user sees the toast
         setTimeout(() => {
           localStorage.removeItem("erp_token");
           window.location.href = "/login";
@@ -140,21 +127,12 @@ export default function UserAdmin() {
       await load();
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Failed to delete user");
-    } finally {
-      setDeletingId(null);
-    }
+    } finally { setDeletingId(null); }
   };
 
-  // ---- Permission rules for the UI
-  // Owner viewing this page (route guard ensures this).
-  // Delete rules:
-  //   - target.role !== "owner": always allowed
-  //   - target.role === "owner": only the same user (target.id === me.id) — i.e. owners delete only themselves
-  //   - last-remaining owner safety enforced server-side
-  const canDelete = (u) => {
-    if (u.role !== "owner") return true;
-    return u.id === me?.id;
-  };
+  // Owner-delete rules: a user that HAS the owner role can only be deleted by themselves
+  const isOwnerUser = (u) => (u.roles || []).includes("owner");
+  const canDelete = (u) => (isOwnerUser(u) ? u.id === me?.id : true);
 
   return (
     <div data-testid="user-admin-page">
@@ -164,7 +142,7 @@ export default function UserAdmin() {
             USER ADMINISTRATION
           </h1>
           <div className="font-mono text-[11px] tracking-[0.3em] uppercase text-muted-foreground mt-2">
-            Administrasi Pengguna · Role-Based Access Control
+            Administrasi Pengguna · Multi-Role Assignment
           </div>
         </div>
         <Dialog open={editOpen} onOpenChange={setEditOpen}>
@@ -185,15 +163,13 @@ export default function UserAdmin() {
                 {editing ? "Edit User" : "Add New User"}
               </DialogTitle>
               <DialogDescription className="font-mono text-[10px] tracking-[0.22em] uppercase">
-                {editing ? "Ubah Pengguna" : "Tambah Pengguna · Assign role & credentials"}
+                {editing ? "Ubah Pengguna" : "Tambah Pengguna · Multi-role assignment"}
               </DialogDescription>
             </DialogHeader>
             <form onSubmit={onSubmit} className="space-y-4 mt-2" data-testid="user-form">
               <Field label="Email" sub="Surel">
                 <Input
-                  type="email"
-                  required
-                  disabled={!!editing}
+                  type="email" required disabled={!!editing}
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
                   className="rounded-none border-border h-10"
@@ -202,27 +178,50 @@ export default function UserAdmin() {
               </Field>
               <Field label="Full Name" sub="Nama Lengkap">
                 <Input
-                  required
-                  value={form.name}
+                  required value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   className="rounded-none border-border h-10"
                   data-testid="user-name"
                 />
               </Field>
-              <Field label="Role" sub="Peran">
-                <Select value={form.role} onValueChange={(v) => setForm({ ...form, role: v })}>
-                  <SelectTrigger className="rounded-none border-border h-10" data-testid="user-role">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="rounded-none">
-                    {ROLE_OPTIONS.map((r) => (
-                      <SelectItem key={r.value} value={r.value} className="rounded-none">
-                        {r.en} · <span className="text-muted-foreground ml-1">{r.id}</span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
+
+              <div className="flex flex-col gap-2">
+                <Label className="font-semibold text-sm flex flex-col leading-tight gap-0">
+                  <span>Roles · Assign one or more</span>
+                  <span className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-normal">
+                    Peran · {form.roles.length} selected
+                  </span>
+                </Label>
+                <div className="border border-border divide-y divide-border" data-testid="user-roles-list">
+                  {ROLE_OPTIONS.map((r) => {
+                    const checked = form.roles.includes(r.value);
+                    return (
+                      <label
+                        key={r.value}
+                        htmlFor={`role-${r.value}`}
+                        className={`flex items-center gap-3 px-3 py-2.5 cursor-pointer transition-colors ${
+                          checked ? "bg-accent" : "hover:bg-accent/40"
+                        }`}
+                      >
+                        <Checkbox
+                          id={`role-${r.value}`}
+                          checked={checked}
+                          onCheckedChange={() => toggleRole(r.value)}
+                          className="rounded-none"
+                          data-testid={`role-checkbox-${r.value}`}
+                        />
+                        <div className="flex flex-col leading-tight">
+                          <span className="text-sm font-semibold">{r.en}</span>
+                          <span className="text-[10px] tracking-[0.18em] uppercase text-muted-foreground">
+                            {r.id}
+                          </span>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               <Field
                 label={editing ? "New Password (optional)" : "Password"}
                 sub={editing ? "Kata Sandi Baru (opsional)" : "Kata Sandi · min 6 chars"}
@@ -231,7 +230,6 @@ export default function UserAdmin() {
                   <KeyRound className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     type="password"
-                    minLength={editing ? undefined : 6}
                     placeholder={editing ? "Leave blank to keep current" : "••••••••"}
                     value={form.password}
                     onChange={(e) => setForm({ ...form, password: e.target.value })}
@@ -240,9 +238,9 @@ export default function UserAdmin() {
                   />
                 </div>
               </Field>
-              {editing && editing.id === me?.id && editing.role === "owner" && form.role !== "owner" && (
+              {editing && editing.id === me?.id && (editing.roles || []).includes("owner") && !form.roles.includes("owner") && (
                 <div className="text-xs border border-[hsl(var(--warning))] bg-[hsl(var(--warning))]/10 p-2 font-mono">
-                  ⚠ You are demoting your own owner role. You will lose access to this page.
+                  ⚠ You are removing the owner role from your own account. You will lose access to user administration.
                 </div>
               )}
               <div className="flex justify-end gap-2 pt-2">
@@ -251,7 +249,7 @@ export default function UserAdmin() {
                 </Button>
                 <Button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || form.roles.length === 0}
                   className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground"
                   data-testid="user-save"
                 >
@@ -271,7 +269,7 @@ export default function UserAdmin() {
             <div>
               <div className="font-display font-bold tracking-tight">All Users</div>
               <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-                Daftar Pengguna · {users.length} total · {users.filter((u) => u.role === "owner").length} owner(s)
+                Daftar Pengguna · {users.length} total · {users.filter((u) => (u.roles || []).includes("owner")).length} owner(s)
               </div>
             </div>
           </div>
@@ -284,7 +282,7 @@ export default function UserAdmin() {
           <table className="w-full text-sm" data-testid="users-table">
             <thead>
               <tr className="border-b border-border bg-accent/30">
-                <Th>Name</Th><Th>Email</Th><Th>Role</Th><Th>Created</Th><Th className="text-right">Actions</Th>
+                <Th>Name</Th><Th>Email</Th><Th>Roles</Th><Th>Created</Th><Th className="text-right">Actions</Th>
               </tr>
             </thead>
             <tbody>
@@ -297,6 +295,7 @@ export default function UserAdmin() {
               {users.map((u) => {
                 const isMe = u.id === me?.id;
                 const deletable = canDelete(u);
+                const userIsOwner = (u.roles || []).includes("owner");
                 return (
                   <tr key={u.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`user-row-${u.email}`}>
                     <Td>
@@ -314,11 +313,18 @@ export default function UserAdmin() {
                     </Td>
                     <Td mono className="text-xs">{u.email}</Td>
                     <Td>
-                      <span className={`inline-flex items-center px-2 py-0.5 border font-mono text-[10px] tracking-[0.18em] uppercase ${
-                        u.role === "owner" ? "border-primary text-primary" : "border-secondary text-secondary"
-                      }`}>
-                        {roleLabel(u.role)} · {roleLabelId(u.role)}
-                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {(u.roles || []).map((r) => (
+                          <span
+                            key={r}
+                            className={`inline-flex items-center px-2 py-0.5 border font-mono text-[10px] tracking-[0.18em] uppercase ${
+                              r === "owner" ? "border-primary text-primary" : "border-secondary text-secondary"
+                            }`}
+                          >
+                            {roleLabel(r)}
+                          </span>
+                        ))}
+                      </div>
                     </Td>
                     <Td mono className="text-xs text-muted-foreground">
                       {new Date(u.created_at).toLocaleDateString("en-GB")}
@@ -345,7 +351,7 @@ export default function UserAdmin() {
                                 data-testid={`btn-delete-${u.email}`}
                               >
                                 {deletingId === u.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5 mr-1.5" />}
-                                {isMe && u.role === "owner" ? "Delete Self" : "Delete"}
+                                {isMe && userIsOwner ? "Delete Self" : "Delete"}
                               </Button>
                             </AlertDialogTrigger>
                             <AlertDialogContent className="rounded-none border-border" data-testid="confirm-delete-dialog">
@@ -357,8 +363,8 @@ export default function UserAdmin() {
                                   <span className="font-mono text-[10px] tracking-[0.22em] uppercase">Hapus pengguna ini?</span>
                                   <br /><br />
                                   This permanently removes <span className="font-mono font-semibold">{u.email}</span>{" "}
-                                  ({roleLabel(u.role)}).
-                                  {isMe && u.role === "owner" && (
+                                  ({(u.roles || []).map(roleLabel).join(", ")}).
+                                  {isMe && userIsOwner && (
                                     <span className="block mt-3 border-l-2 border-primary pl-3 text-primary">
                                       You are deleting your own owner account. You will be logged out immediately.
                                     </span>
@@ -379,9 +385,7 @@ export default function UserAdmin() {
                           </AlertDialog>
                         ) : (
                           <Button
-                            variant="outline"
-                            size="sm"
-                            disabled
+                            variant="outline" size="sm" disabled
                             className="rounded-none h-8 border-border text-muted-foreground cursor-not-allowed"
                             title="Owner accounts can only be deleted by themselves"
                             data-testid={`btn-delete-disabled-${u.email}`}
@@ -398,7 +402,7 @@ export default function UserAdmin() {
           </table>
         </div>
         <div className="px-6 py-3 border-t border-border bg-accent/20 text-[10px] tracking-[0.22em] uppercase text-muted-foreground font-mono">
-          Rule · An owner account can be deleted only by itself. Last remaining owner is protected.
+          Rule · A user with the Owner role can be deleted only by themselves. Last remaining owner is protected.
         </div>
       </Card>
     </div>

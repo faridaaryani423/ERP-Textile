@@ -3,6 +3,7 @@ import { useApp } from "../../context/AppContext";
 import {
   LayoutDashboard, Factory, Warehouse as WarehouseIcon, ShoppingCart,
   Receipt, Activity, Boxes, FileText, ClipboardList, BookOpenCheck, TrendingUp, Users,
+  ShoppingBag, Truck, CreditCard, HandCoins,
 } from "lucide-react";
 
 const NAV = {
@@ -22,12 +23,20 @@ const NAV = {
     { key: "inbound-pending", en: "Inbound Pending", id: "Menunggu Penerimaan", icon: Boxes },
     { key: "in-stock", en: "In Stock", id: "Stok Tersedia", icon: WarehouseIcon },
   ],
+  purchasing: [
+    { key: "create-po", en: "Create Purchase Order", id: "Buat Pesanan Pembelian", icon: ShoppingBag },
+    { key: "po-list", en: "Purchase Orders", id: "Daftar PO", icon: Truck },
+    { key: "po-payables", en: "Pending to Suppliers", id: "Hutang ke Pemasok", icon: HandCoins },
+  ],
   sales: [
     { key: "create-order", en: "Create Sales Order", id: "Buat Pesanan", icon: ShoppingCart },
     { key: "orders-list", en: "Sales Orders", id: "Daftar Pesanan", icon: FileText },
+    { key: "sales-receivables", en: "Pending from Clients", id: "Piutang Pelanggan", icon: CreditCard },
   ],
   accounting: [
     { key: "transactions", en: "Recent Transactions", id: "Transaksi Terbaru", icon: Receipt },
+    { key: "receivables", en: "Receivables · Debt", id: "Piutang", icon: CreditCard },
+    { key: "payables", en: "Payables · Credit", id: "Hutang", icon: HandCoins },
     { key: "ledger", en: "General Ledger", id: "Buku Besar", icon: BookOpenCheck },
   ],
 };

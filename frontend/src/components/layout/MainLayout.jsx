@@ -6,6 +6,7 @@ import OwnerDashboard from "../../pages/OwnerDashboard";
 import Production from "../../pages/Production";
 import Warehouse from "../../pages/Warehouse";
 import Sales from "../../pages/Sales";
+import Purchasing from "../../pages/Purchasing";
 import Accounting from "../../pages/Accounting";
 import UserAdmin from "../../pages/UserAdmin";
 
@@ -13,6 +14,7 @@ const DEFAULT_SECTION = {
   owner: "dashboard",
   production: "input-production",
   warehouse: "inbound-pending",
+  purchasing: "create-po",
   sales: "create-order",
   accounting: "transactions",
 };
@@ -44,6 +46,7 @@ export default function MainLayout() {
       case "owner":      return <OwnerDashboard activeSection={activeSection} />;
       case "production": return <Production activeSection={activeSection} />;
       case "warehouse":  return <Warehouse activeSection={activeSection} />;
+      case "purchasing": return <Purchasing activeSection={activeSection} />;
       case "sales":      return <Sales activeSection={activeSection} />;
       case "accounting": return <Accounting activeSection={activeSection} />;
       default:           return <OwnerDashboard activeSection={activeSection} />;

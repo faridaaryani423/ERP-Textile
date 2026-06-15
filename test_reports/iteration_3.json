@@ -1,0 +1,36 @@
+{
+  "summary": "Iteration 3 (multi-role users + purchasing + payment deadlines + accounting receivables/payables) tested end-to-end. Backend pytest: 12/12 pass on /app/backend/tests/test_iteration3.py covering: login returns roles array, supervisor multi-role login, purchasing user, owner-only multi-role user CRUD (create with [sales,accounting], PATCH roles, empty-roles rejected 422, owner-delete/demote rules with last-owner protection), sales POST with payment_due_date + PATCH /payment cumulative partial->paid with revenue delta transactions, purchase-orders create + cumulative payment delta expense transactions, purchasing role can GET purchase-orders, /accounting/receivables and /payables shape (items/total_outstanding/count, all items have amount_paid<total), /dashboard/kpi exposes total_receivables and total_payables. Frontend Playwright: owner -> no role-switcher + nav-users visible; supervisor -> role-switcher visible with role-option-production/role-option-warehouse and active role persisted to localStorage; purchasing -> no switcher, nav-create-po renders po-form (input-po-supplier/item/qty/price/deadline/btn-create-po), end-to-end PO creation + btn-update-po-payment + po-payment-dialog + po-payment-save succeeded; sales -> input-sales-deadline + sales-orders-table + btn-update-payment-{SO} + payment-dialog/payment-amount/payment-save full flow succeeded (toast 'Payment updated for SO-1004'); accounting -> sum-revenue/expense/receivables/payables all present, nav-receivables -> accounting-receivables-table and nav-payables -> accounting-payables-table render; user-admin add-user dialog shows all 6 role-checkbox-{owner|production|warehouse|purchasing|sales|accounting}; non-owner users do NOT see nav-users.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration3.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py /api/users PATCH: removes legacy 'role' field via $unset on roles update. Good. However on user CREATE the legacy 'role' field is never written, so the on-startup migration only matters for pre-existing docs from iteration 1/2 — confirmed working.",
+    "server.py /sales-orders/{id}/payment and /purchase-orders/{id}/payment correctly use min(payload.amount_paid, total) so over-payment is capped silently — consider returning 400 if amount_paid > total to surface user error instead of silently clamping. Currently acceptable.",
+    "server.py /sales-orders/{id}/payment uses cumulative amount_paid (not delta) and computes delta server-side. Good. Negative delta (refund) is silently skipped (delta>0 check). Document this if intentional.",
+    "server.py /seed?force=true wipes purchase_orders, sales_orders, transactions, etc. but does NOT wipe users — so users created via UI before a force-seed survive. Good.",
+    "Sales/Purchasing form testids drift: Sales.jsx uses input-customer (not input-sales-customer), select-sales-fabric/color (selects, not inputs), btn-create-order (not btn-create-sales). Purchasing.jsx uses input-po-qty/input-po-price (not input-po-quantity/input-po-unit-price). The review_request's testid names were slightly different from the implementation — implementation testids are consistent within each file and all listed in the test_report. Recommend aligning naming in the next iteration to a single convention (input-{module}-{field}).",
+    "Frontend AppContext polls every 4s — could be noisy on slow networks; consider exponential backoff or websocket push if scaling beyond demo."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration3.py (new comprehensive suite for iter 3)",
+    "Deleted /app/backend/tests/test_auth_rbac.py (iteration 2 suite, superseded — iteration 2 RBAC re-covered inside test_iteration3.py with the new roles array contract)"
+  ],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "100% on all required iteration-3 flows"},
+  "test_credentials": "owner@textila.id/Owner@2026, production@textila.id/Demo@2026, warehouse@textila.id/Demo@2026, purchasing@textila.id/Demo@2026, sales@textila.id/Demo@2026, accounting@textila.id/Demo@2026, supervisor@textila.id/Demo@2026 (multi-role).",
+  "seed_data_creation": "POST /api/seed?force=true is called as a pytest module fixture before sales/PO/accounting tests so the test sees deterministic 4 sales + 4 purchase orders. UI test_iteration3 also creates ad-hoc TEST_ orders/POs which pile up — recommend a cleanup endpoint or test-prefix purge if running repeatedly.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Iteration-3 contract: user.roles is List[str] (the legacy single 'role' field is migrated away on startup and stripped from public_user output). Multi-role demo: supervisor@textila.id / Demo@2026. Role switcher renders only when roles.length > 1; selected role goes to localStorage.erp_active_role. New endpoints: /api/purchase-orders (GET/POST), /api/purchase-orders/{id}/payment (PATCH cumulative), /api/sales-orders/{id}/payment (PATCH cumulative), /api/accounting/receivables, /api/accounting/payables. Receivables = sales_orders where amount_paid<total; payables = purchase_orders where amount_paid<total. Each payment delta inserts a transaction (revenue for sales, expense for PO). /api/dashboard/kpi now also returns total_receivables and total_payables. Frontend testid naming differs from the review_request in two files: Sales.jsx uses input-customer / select-sales-fabric / select-sales-color / btn-create-order; Purchasing.jsx uses input-po-qty / input-po-price. All other listed testids match.",
+  "rca of the issue": "N/A — no bugs found. All iteration-3 requirements (multi-role users, role-switcher visibility logic, purchasing module, sales/PO payment cumulative flow, accounting receivables/payables, KPI extension, RBAC menu filtering) verified passing on both backend and frontend."
+}
