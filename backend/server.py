@@ -135,6 +135,21 @@ async def require_owner(user: dict = Depends(get_current_user)) -> dict:
     return user
 
 
+def require_roles(*allowed: str):
+    """FastAPI dependency factory: allow if user has ANY of the listed roles.
+    Owner is always allowed (super-role)."""
+    allowed_set = set(allowed) | {"owner"}
+    async def dep(user: dict = Depends(get_current_user)) -> dict:
+        user_roles = set(user.get("roles") or [])
+        if not user_roles.intersection(allowed_set):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Required role: {' or '.join(sorted(allowed_set))}",
+            )
+        return user
+    return dep
+
+
 # =====================================================================
 # Models
 # =====================================================================
@@ -346,13 +361,38 @@ async def item_catalog(_u: dict = Depends(get_current_user)):
 @api_router.get("/items/lookup/{code}")
 async def item_lookup(code: str, _u: dict = Depends(get_current_user)):
     info = decode_item_code(code)
-    if not info: raise HTTPException(404, f"Unknown item code: {code}")
+    if not info:
+        # Custom item codes (registered via productions/stock) — return their stored fabric+color
+        s = await db.stock.find_one({"item_code": code.upper()}, {"_id": 0, "fabric_type": 1, "color": 1, "item_code": 1})
+        if not s:
+            p = await db.productions.find_one({"item_code": code.upper()}, {"_id": 0, "fabric_type": 1, "color": 1, "item_code": 1})
+            if not p:
+                raise HTTPException(404, f"Unknown item code: {code}")
+            info = {"item_code": code.upper(), "fabric_type": p["fabric_type"], "color": p["color"]}
+        else:
+            info = {"item_code": code.upper(), "fabric_type": s["fabric_type"], "color": s["color"]}
     # Add live stock total for this code
     in_stock = 0
     async for s in db.stock.find({"item_code": info["item_code"], "status": "in_stock"}, {"_id": 0, "received_qty": 1, "quantity_rolls": 1}):
         in_stock += int(s.get("received_qty") or s.get("quantity_rolls") or 0)
     info["in_stock"] = in_stock
     return info
+
+
+@api_router.get("/items/types")
+async def item_types(_u: dict = Depends(get_current_user)):
+    """Return union of built-in fabric/color names and any custom values
+    already used in productions or stock. Used by the Production form for
+    free-text input with autocomplete."""
+    fabrics = set(FABRIC_CODES.keys())
+    colors = set(COLOR_CODES.keys())
+    async for p in db.productions.find({}, {"_id": 0, "fabric_type": 1, "color": 1}):
+        if p.get("fabric_type"): fabrics.add(p["fabric_type"])
+        if p.get("color"): colors.add(p["color"])
+    async for s in db.stock.find({}, {"_id": 0, "fabric_type": 1, "color": 1}):
+        if s.get("fabric_type"): fabrics.add(s["fabric_type"])
+        if s.get("color"): colors.add(s["color"])
+    return {"fabrics": sorted(fabrics), "colors": sorted(colors)}
 
 
 # =====================================================================
@@ -387,7 +427,7 @@ async def list_productions(status: Optional[str] = None, _u: dict = Depends(get_
 
 
 @api_router.post("/productions")
-async def create_production(payload: ProductionCreate, _u: dict = Depends(get_current_user)):
+async def create_production(payload: ProductionCreate, _u: dict = Depends(require_roles("production"))):
     item_code = make_item_code(payload.fabric_type, payload.color)
     item = {
         "id": make_id(),
@@ -408,7 +448,7 @@ async def create_production(payload: ProductionCreate, _u: dict = Depends(get_cu
 
 
 @api_router.patch("/productions/{prod_id}/complete")
-async def complete_production(prod_id: str, _u: dict = Depends(get_current_user)):
+async def complete_production(prod_id: str, _u: dict = Depends(require_roles("production"))):
     prod = await db.productions.find_one({"id": prod_id}, {"_id": 0})
     if not prod: raise HTTPException(404, "Production not found")
     if prod["status"] == "completed": return prod
@@ -449,7 +489,7 @@ async def list_stock(status: Optional[str] = None, _u: dict = Depends(get_curren
 
 
 @api_router.post("/warehouse/{stock_id}/approve")
-async def approve_stock(stock_id: str, payload: StockApprove, _u: dict = Depends(get_current_user)):
+async def approve_stock(stock_id: str, payload: StockApprove, _u: dict = Depends(require_roles("warehouse"))):
     item = await db.stock.find_one({"id": stock_id}, {"_id": 0})
     if not item: raise HTTPException(404, "Stock item not found")
     if item["status"] == "in_stock": return item
@@ -489,7 +529,7 @@ async def get_sales_order(order_id: str, _u: dict = Depends(get_current_user)):
 
 
 @api_router.post("/sales-orders")
-async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(get_current_user)):
+async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(require_roles("sales"))):
     count = await db.sales_orders.count_documents({})
     order_number = f"SO-{1000 + count + 1}"
     items = []
@@ -523,7 +563,7 @@ async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(get_c
 
 
 @api_router.patch("/sales-orders/{order_id}/payment")
-async def update_sales_payment(order_id: str, payload: PaymentUpdate, _u: dict = Depends(get_current_user)):
+async def update_sales_payment(order_id: str, payload: PaymentUpdate, _u: dict = Depends(require_roles("sales"))):
     order = await db.sales_orders.find_one({"id": order_id}, {"_id": 0})
     if not order: raise HTTPException(404, "Sales order not found")
     order = normalize_sales_order(order)
@@ -558,7 +598,7 @@ async def list_shipments(order_id: Optional[str] = None, _u: dict = Depends(get_
 
 
 @api_router.post("/shipments")
-async def create_shipment(payload: ShipmentCreate, _u: dict = Depends(get_current_user)):
+async def create_shipment(payload: ShipmentCreate, _u: dict = Depends(require_roles("warehouse"))):
     order = await db.sales_orders.find_one({"id": payload.order_id}, {"_id": 0})
     if not order: raise HTTPException(404, "Sales order not found")
     order = normalize_sales_order(order)
@@ -597,14 +637,31 @@ async def create_shipment(payload: ShipmentCreate, _u: dict = Depends(get_curren
     }
     await db.shipments.insert_one(shipment.copy())
 
-    # Update order line shipped_rolls + deduct stock
-    new_items = []
-    for it in order["items"]:
-        shipped_on_this = next((s["quantity_rolls"] for s in shipment_lines if s["item_code"] == it["item_code"]), 0)
-        if shipped_on_this:
-            it["shipped_rolls"] = int(it.get("shipped_rolls", 0)) + int(shipped_on_this)
-        new_items.append(it)
-    await db.sales_orders.update_one({"id": payload.order_id}, {"$set": {"items": new_items}})
+    # Atomic $inc per line — safe under concurrent shipments on the same PO
+    for sl in shipment_lines:
+        result = await db.sales_orders.update_one(
+            {"id": payload.order_id, "items.item_code": sl["item_code"]},
+            {"$inc": {"items.$[el].shipped_rolls": int(sl["quantity_rolls"])}},
+            array_filters=[{"el.item_code": sl["item_code"]}],
+        )
+        if result.modified_count != 1:
+            # Should not happen because we validated before insert; defensive cleanup.
+            await db.shipments.delete_one({"id": shipment["id"]})
+            raise HTTPException(409, f"Concurrent update on {sl['item_code']}; please retry")
+
+    # Re-verify no line was over-shipped due to a race window
+    fresh = await db.sales_orders.find_one({"id": payload.order_id}, {"_id": 0, "items": 1})
+    for it in (fresh or {}).get("items", []):
+        if int(it.get("shipped_rolls", 0)) > int(it.get("quantity_rolls", 0)):
+            # Roll back our increments
+            for sl in shipment_lines:
+                await db.sales_orders.update_one(
+                    {"id": payload.order_id, "items.item_code": sl["item_code"]},
+                    {"$inc": {"items.$[el].shipped_rolls": -int(sl["quantity_rolls"])}},
+                    array_filters=[{"el.item_code": sl["item_code"]}],
+                )
+            await db.shipments.delete_one({"id": shipment["id"]})
+            raise HTTPException(409, f"Race detected: {it['item_code']} would exceed PO qty; retry")
 
     await add_event("shipment_created",
         f"Shipment {surat_jalan_no} dispatched to {order['customer']} ({sum(s['quantity_rolls'] for s in shipment_lines)} rolls)",
@@ -629,7 +686,7 @@ async def list_purchase_orders(_u: dict = Depends(get_current_user)):
     return docs
 
 @api_router.post("/purchase-orders", response_model=PurchaseOrder)
-async def create_purchase_order(payload: PurchaseOrderCreate, _u: dict = Depends(get_current_user)):
+async def create_purchase_order(payload: PurchaseOrderCreate, _u: dict = Depends(require_roles("purchasing"))):
     count = await db.purchase_orders.count_documents({})
     po_number = f"PO-{2000 + count + 1}"
     total = round(payload.unit_price * payload.quantity, 2)
@@ -646,7 +703,7 @@ async def create_purchase_order(payload: PurchaseOrderCreate, _u: dict = Depends
     return clean(po)
 
 @api_router.patch("/purchase-orders/{po_id}/payment", response_model=PurchaseOrder)
-async def update_purchase_payment(po_id: str, payload: PaymentUpdate, _u: dict = Depends(get_current_user)):
+async def update_purchase_payment(po_id: str, payload: PaymentUpdate, _u: dict = Depends(require_roles("purchasing"))):
     po = await db.purchase_orders.find_one({"id": po_id}, {"_id": 0})
     if not po: raise HTTPException(404, "Purchase order not found")
     amount_paid = min(float(payload.amount_paid), float(po["total"]))
@@ -738,7 +795,7 @@ async def get_kpi(_u: dict = Depends(get_current_user)):
 # Seed
 # =====================================================================
 @api_router.post("/seed")
-async def seed(force: bool = False):
+async def seed(force: bool = False, _o: dict = Depends(require_owner)):
     existing = await db.productions.count_documents({})
     if existing > 0 and not force:
         return {"seeded": False, "message": "Data already present"}

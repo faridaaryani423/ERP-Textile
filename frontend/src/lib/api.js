@@ -11,6 +11,7 @@ export const api = {
   approveStock: (id, payload) => http.post(`/warehouse/${id}/approve`, payload).then((r) => r.data),
   // Item Codes
   itemCatalog: () => http.get("/items/catalog").then((r) => r.data),
+  itemTypes: () => http.get("/items/types").then((r) => r.data),
   lookupItem: (code) => http.get(`/items/lookup/${encodeURIComponent(code)}`).then((r) => r.data),
   // Sales
   listSalesOrders: () => http.get("/sales-orders").then((r) => r.data),

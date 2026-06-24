@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useApp } from "../context/AppContext";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { Factory, CheckCircle2, Loader2, PackageCheck, Clock, QrCode } from "lucide-react";
 import { ItemCodePrintButton } from "../components/ItemCodePrintButton";
 import { FABRICS, COLORS, makeItemCode } from "../lib/itemCode";
+import { api } from "../lib/api";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
 const LINES = ["Line A", "Line B", "Line C"];
@@ -25,6 +26,12 @@ export default function Production({ activeSection }) {
   });
   const [submitting, setSubmitting] = useState(false);
   const [completingId, setCompletingId] = useState(null);
+
+  // Load dynamic fabric/color suggestions (built-in + any custom values previously entered)
+  const [types, setTypes] = useState({ fabrics: FABRICS, colors: COLORS });
+  useEffect(() => {
+    api.itemTypes().then(setTypes).catch(() => setTypes({ fabrics: FABRICS, colors: COLORS }));
+  }, [productions.length]);
 
   const previewCode = makeItemCode(form.fabric_type, form.color);
   const active = filteredProductions.filter((p) => p.status === "active");
@@ -72,21 +79,33 @@ export default function Production({ activeSection }) {
             </div>
           </div>
           <form onSubmit={onSubmit} className="p-6 grid grid-cols-1 md:grid-cols-5 gap-4" data-testid="production-form">
-            <Field label="Fabric Type" sub="Jenis Kain">
-              <Select value={form.fabric_type} onValueChange={(v) => setForm({ ...form, fabric_type: v })}>
-                <SelectTrigger className="rounded-none border-border" data-testid="select-fabric-type"><SelectValue /></SelectTrigger>
-                <SelectContent className="rounded-none">
-                  {FABRICS.map((f) => <SelectItem key={f} value={f} className="rounded-none">{f}</SelectItem>)}
-                </SelectContent>
-              </Select>
+            <Field label="Fabric Type" sub="Jenis Kain · ketik bebas atau pilih">
+              <Input
+                list="fabric-options"
+                value={form.fabric_type}
+                onChange={(e) => setForm({ ...form, fabric_type: e.target.value })}
+                placeholder="Type or pick a fabric"
+                className="rounded-none border-border"
+                data-testid="input-fabric-type"
+                required
+              />
+              <datalist id="fabric-options">
+                {types.fabrics.map((f) => <option key={f} value={f} />)}
+              </datalist>
             </Field>
-            <Field label="Color" sub="Warna">
-              <Select value={form.color} onValueChange={(v) => setForm({ ...form, color: v })}>
-                <SelectTrigger className="rounded-none border-border" data-testid="select-color"><SelectValue /></SelectTrigger>
-                <SelectContent className="rounded-none">
-                  {COLORS.map((c) => <SelectItem key={c} value={c} className="rounded-none">{c}</SelectItem>)}
-                </SelectContent>
-              </Select>
+            <Field label="Color" sub="Warna · ketik bebas atau pilih">
+              <Input
+                list="color-options"
+                value={form.color}
+                onChange={(e) => setForm({ ...form, color: e.target.value })}
+                placeholder="Type or pick a color"
+                className="rounded-none border-border"
+                data-testid="input-color"
+                required
+              />
+              <datalist id="color-options">
+                {types.colors.map((c) => <option key={c} value={c} />)}
+              </datalist>
             </Field>
             <Field label="Quantity (Rolls)" sub="Jumlah Gulungan">
               <Input type="number" min="1" placeholder="e.g. 50"
@@ -102,7 +121,7 @@ export default function Production({ activeSection }) {
                 </SelectContent>
               </Select>
             </Field>
-            <Field label="Item Code" sub="Kode Barang (auto)">
+            <Field label="Item Code" sub="Kode Barang (auto · selalu sama untuk kombinasi yang sama)">
               <div className="h-10 px-3 flex items-center border border-border bg-accent/40 font-mono text-base font-bold tracking-wider" data-testid="preview-item-code">
                 <QrCode className="w-4 h-4 mr-2 opacity-60" /> {previewCode}
               </div>
