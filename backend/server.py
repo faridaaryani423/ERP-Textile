@@ -186,6 +186,10 @@ class StockApprove(BaseModel):
     item_code: str
     received_qty: int = Field(gt=0)
 
+
+class ProductionProgress(BaseModel):
+    rolls_completed: int = Field(gt=0)  # absolute cumulative count of rolls done so far
+
 class SalesOrderLine(BaseModel):
     item_code: Optional[str] = None
     fabric_type: str
@@ -460,23 +464,79 @@ async def complete_production(prod_id: str, _u: dict = Depends(require_roles("pr
     if prod["status"] == "completed": return prod
     completed_at = now_iso()
     item_code = prod.get("item_code") or make_item_code(prod["fabric_type"], prod["color"])
+    total_qty = int(prod["quantity_rolls"])
     await db.productions.update_one({"id": prod_id},
-        {"$set": {"status": "completed", "completed_at": completed_at, "item_code": item_code}})
-    stock = {
-        "id": make_id(), "production_id": prod_id,
-        "item_code": item_code,
-        "fabric_type": prod["fabric_type"], "color": prod["color"],
-        "quantity_rolls": prod["quantity_rolls"],   # expected from production
-        "received_qty": None,
-        "status": "pending",
-        "created_at": completed_at, "approved_at": None,
-    }
-    await db.stock.insert_one(stock.copy())
+        {"$set": {"status": "completed", "completed_at": completed_at,
+                  "item_code": item_code, "completed_rolls": total_qty,
+                  "last_progress_at": completed_at}})
+    # Create or update single stock entry tied to this production
+    existing = await db.stock.find_one({"production_id": prod_id}, {"_id": 0})
+    if existing:
+        await db.stock.update_one({"id": existing["id"]},
+            {"$set": {"quantity_rolls": total_qty, "production_done": True,
+                      "item_code": item_code}})
+    else:
+        await db.stock.insert_one({
+            "id": make_id(), "production_id": prod_id, "item_code": item_code,
+            "fabric_type": prod["fabric_type"], "color": prod["color"],
+            "quantity_rolls": total_qty, "received_qty": 0,
+            "status": "pending", "production_done": True,
+            "created_at": completed_at, "approved_at": None,
+        })
     await add_event("production_completed",
-        f"Production completed {prod['quantity_rolls']} rolls of {prod['color']} {prod['fabric_type']} [{item_code}] — awaiting warehouse scan",
-        {"production_id": prod_id, "stock_id": stock["id"], "item_code": item_code})
+        f"Production completed {total_qty} rolls of {prod['color']} {prod['fabric_type']} [{item_code}]",
+        {"production_id": prod_id, "item_code": item_code})
     prod["status"] = "completed"; prod["completed_at"] = completed_at
-    prod["item_code"] = item_code
+    prod["item_code"] = item_code; prod["completed_rolls"] = total_qty
+    return clean(prod)
+
+
+@api_router.patch("/productions/{prod_id}/progress")
+async def update_production_progress(prod_id: str, payload: ProductionProgress, _u: dict = Depends(require_roles("production"))):
+    """Update partial progress on a production batch. rolls_completed is the
+    new ABSOLUTE cumulative completed count (must be > prev and <= total)."""
+    prod = await db.productions.find_one({"id": prod_id}, {"_id": 0})
+    if not prod: raise HTTPException(404, "Production not found")
+    if prod.get("status") == "completed":
+        raise HTTPException(400, "Production already complete; no further updates allowed")
+    total = int(prod["quantity_rolls"])
+    new_total = int(payload.rolls_completed)
+    prev = int(prod.get("completed_rolls", 0))
+    if new_total <= prev:
+        raise HTTPException(400, f"rolls_completed must be greater than current {prev}")
+    if new_total > total:
+        raise HTTPException(400, f"rolls_completed cannot exceed total quantity {total}")
+    ts = now_iso()
+    update_entry = {"at": ts, "from": prev, "to": new_total, "delta": new_total - prev}
+    is_full = new_total >= total
+    new_status = "completed" if is_full else "partial_complete"
+    item_code = prod.get("item_code") or make_item_code(prod["fabric_type"], prod["color"])
+    set_fields = {"completed_rolls": new_total, "status": new_status,
+                  "last_progress_at": ts, "item_code": item_code}
+    if is_full:
+        set_fields["completed_at"] = ts
+    await db.productions.update_one({"id": prod_id},
+        {"$set": set_fields, "$push": {"updates": update_entry}})
+    # Create / extend single pending stock entry whose qty grows with completion
+    existing = await db.stock.find_one({"production_id": prod_id}, {"_id": 0})
+    if existing:
+        await db.stock.update_one({"id": existing["id"]},
+            {"$set": {"quantity_rolls": new_total, "item_code": item_code,
+                      "production_done": is_full}})
+    else:
+        await db.stock.insert_one({
+            "id": make_id(), "production_id": prod_id, "item_code": item_code,
+            "fabric_type": prod["fabric_type"], "color": prod["color"],
+            "quantity_rolls": new_total, "received_qty": 0,
+            "status": "pending", "production_done": is_full,
+            "created_at": ts, "approved_at": None,
+        })
+    await add_event("production_progress" if not is_full else "production_completed",
+        f"{'Completed' if is_full else 'Progress update'}: {update_entry['delta']} rolls of "
+        f"{prod['color']} {prod['fabric_type']} [{item_code}] ({new_total}/{total})",
+        {"production_id": prod_id, "item_code": item_code,
+         "delta": update_entry["delta"], "cumulative": new_total})
+    prod.update(set_fields)
     return clean(prod)
 
 
@@ -502,18 +562,34 @@ async def approve_stock(stock_id: str, payload: StockApprove, _u: dict = Depends
     expected_code = item.get("item_code") or make_item_code(item["fabric_type"], item["color"])
     if payload.item_code.upper() != expected_code.upper():
         raise HTTPException(400, f"Scanned code {payload.item_code} does not match expected {expected_code}")
+    # Rolling cap: cannot receive more than what production has currently completed
+    already_received = int(item.get("received_qty") or 0)
+    cap = int(item.get("quantity_rolls", 0))
+    new_received_total = already_received + int(payload.received_qty)
+    if new_received_total > cap:
+        remaining = max(0, cap - already_received)
+        raise HTTPException(
+            400,
+            f"Cannot receive {payload.received_qty}; only {remaining} remaining "
+            f"(production completed {cap}, already received {already_received})"
+        )
     approved_at = now_iso()
+    fully_received = new_received_total >= cap and item.get("production_done", True)
     await db.stock.update_one({"id": stock_id},
-        {"$set": {"status": "in_stock", "approved_at": approved_at,
-                  "received_qty": int(payload.received_qty),
-                  "quantity_rolls": int(payload.received_qty),  # final stock qty = received
-                  "item_code": expected_code}})
+        {"$set": {
+            "status": "in_stock" if fully_received else "partial_received",
+            "approved_at": approved_at,
+            "received_qty": new_received_total,
+            "item_code": expected_code,
+        }})
     await add_event("warehouse_approved",
-        f"Warehouse received {payload.received_qty} rolls of {item['color']} {item['fabric_type']} [{expected_code}]",
-        {"stock_id": stock_id, "item_code": expected_code, "received_qty": int(payload.received_qty)})
-    item["status"] = "in_stock"; item["approved_at"] = approved_at
-    item["received_qty"] = int(payload.received_qty)
-    item["quantity_rolls"] = int(payload.received_qty)
+        f"Warehouse received {payload.received_qty} rolls of {item['color']} {item['fabric_type']} [{expected_code}]"
+        f" ({'COMPLETE' if fully_received else f'{new_received_total}/{cap}'})",
+        {"stock_id": stock_id, "item_code": expected_code, "received_qty": int(payload.received_qty),
+         "cumulative": new_received_total})
+    item["status"] = "in_stock" if fully_received else "partial_received"
+    item["approved_at"] = approved_at
+    item["received_qty"] = new_received_total
     item["item_code"] = expected_code
     return clean(item)
 

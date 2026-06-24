@@ -107,6 +107,7 @@ export function AppProvider({ children }) {
 
   const createProduction = async (p) => { const r = await api.createProduction(p); await refetchAll(); return r; };
   const completeProduction = async (id) => { await api.completeProduction(id); await refetchAll(); };
+  const updateProductionProgress = async (id, rolls_completed) => { await api.updateProductionProgress(id, rolls_completed); await refetchAll(); };
   const approveStock = async (id, payload) => { await api.approveStock(id, payload); await refetchAll(); };
   const createSalesOrder = async (p) => { const r = await api.createSalesOrder(p); await refetchAll(); return r; };
   const updateSalesPayment = async (id, amt) => { await api.updateSalesPayment(id, amt); await refetchAll(); };
@@ -120,7 +121,7 @@ export function AppProvider({ children }) {
     productions, stock, salesOrders, shipments, purchaseOrders,
     transactions, events, kpi, receivables, payables,
     loading, refetchAll,
-    createProduction, completeProduction, approveStock,
+    createProduction, completeProduction, updateProductionProgress, approveStock,
     createSalesOrder, updateSalesPayment, createShipment,
     createPurchaseOrder, updatePurchasePayment,
   };

@@ -17,7 +17,7 @@ import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 const LINES = ["Line A", "Line B", "Line C"];
 
 export default function Production({ activeSection }) {
-  const { productions, createProduction, completeProduction } = useApp();
+  const { productions, createProduction, completeProduction, updateProductionProgress } = useApp();
   const dr = useDateRange(7);
   const filteredProductions = dr.filter(productions, "created_at");
   const [form, setForm] = useState({
@@ -58,6 +58,35 @@ export default function Production({ activeSection }) {
       toast.success("Marked complete — awaiting warehouse scan-in");
     } catch (_e) { toast.error("Failed to mark complete"); }
     finally { setCompletingId(null); }
+  };
+
+  const onUpdateProgress = async (p) => {
+    const prev = p.completed_rolls || 0;
+    const ans = window.prompt(
+      `Update completed rolls for [${p.item_code}]\n\nCurrent: ${prev} of ${p.quantity_rolls}\nEnter NEW total completed (must be > ${prev}, ≤ ${p.quantity_rolls}):`,
+      String(Math.min(p.quantity_rolls, prev + Math.max(1, Math.floor(p.quantity_rolls / 4))))
+    );
+    if (ans == null) return;
+    const n = parseInt(ans, 10);
+    if (!n || n <= prev || n > p.quantity_rolls) {
+      toast.error(`Enter a value between ${prev + 1} and ${p.quantity_rolls}`);
+      return;
+    }
+    try {
+      await updateProductionProgress(p.id, n);
+      toast.success(`Progress updated: ${n}/${p.quantity_rolls} rolls`);
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || "Failed to update progress");
+    }
+  };
+
+  const fmtDur = (fromIso) => {
+    if (!fromIso) return "";
+    const ms = Date.now() - new Date(fromIso).getTime();
+    const m = Math.floor(ms / 60000);
+    if (m < 60) return `${m}m`;
+    const h = Math.floor(m / 60);
+    return `${h}h ${m % 60}m`;
   };
 
   return (
@@ -165,12 +194,22 @@ export default function Production({ activeSection }) {
                   <tr key={p.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`production-row-${p.id}`}>
                     <Td mono className="font-bold tracking-wider">{p.item_code}</Td>
                     <Td>{p.fabric_type}</Td><Td>{p.color}</Td>
-                    <Td mono className="text-base font-semibold">{p.quantity_rolls}</Td>
+                    <Td mono className="text-base font-semibold">
+                      <span className={p.completed_rolls > 0 ? "text-secondary" : ""}>{p.completed_rolls || 0}</span>
+                      <span className="text-muted-foreground"> / {p.quantity_rolls}</span>
+                    </Td>
                     <Td mono>{p.operator}</Td>
-                    <Td mono className="text-xs text-muted-foreground">{new Date(p.created_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}</Td>
+                    <Td mono className="text-xs text-muted-foreground">
+                      {p.last_progress_at ? `Δ ${fmtDur(p.last_progress_at)}` : new Date(p.created_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}
+                    </Td>
                     <Td className="text-right">
-                      <div className="flex items-center justify-end gap-2">
+                      <div className="flex items-center justify-end gap-2 flex-wrap">
                         <ItemCodePrintButton {...p} testid={`btn-print-${p.id}`} />
+                        <Button size="sm" variant="outline" onClick={() => onUpdateProgress(p)}
+                          className="rounded-none border-border h-9"
+                          data-testid={`btn-progress-${p.id}`}>
+                          + Roll Update
+                        </Button>
                         <Button size="sm" onClick={() => onComplete(p.id)} disabled={completingId === p.id}
                           className="rounded-none bg-[hsl(var(--success))] hover:bg-[hsl(var(--success))]/85 text-white h-9"
                           data-testid={`btn-complete-${p.id}`}>

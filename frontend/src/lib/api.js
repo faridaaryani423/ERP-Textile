@@ -6,6 +6,8 @@ export const api = {
   listProductions: () => http.get("/productions").then((r) => r.data),
   createProduction: (p) => http.post("/productions", p).then((r) => r.data),
   completeProduction: (id) => http.patch(`/productions/${id}/complete`).then((r) => r.data),
+  updateProductionProgress: (id, rolls_completed) =>
+    http.patch(`/productions/${id}/progress`, { rolls_completed }).then((r) => r.data),
   // Warehouse
   listStock: (status) => http.get("/warehouse/stock", { params: status ? { status } : {} }).then((r) => r.data),
   approveStock: (id, payload) => http.post(`/warehouse/${id}/approve`, payload).then((r) => r.data),

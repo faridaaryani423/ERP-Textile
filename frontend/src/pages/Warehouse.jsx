@@ -177,7 +177,10 @@ function InboundScanDialog({ open, setOpen, item, onConfirm }) {
 
   const decoded = useMemo(() => decodeItemCode(scan), [scan]);
   const expected = item?.item_code || "";
-  const codeMatch = scan && decoded && decoded.item_code === expected;
+  // Match if scan equals the expected stock code (works for both built-in catalog
+  // codes AND custom codes like SYN-PUT registered by the production team).
+  const isValidFormat = /^[A-Z0-9]{2,5}-[A-Z0-9]{2,5}$/.test(scan);
+  const codeMatch = !!scan && isValidFormat && scan === expected;
 
   // Auto-confirm visual when full code typed
   const onScanChange = (e) => {
@@ -213,22 +216,26 @@ function InboundScanDialog({ open, setOpen, item, onConfirm }) {
               <div className="flex items-center gap-2 text-[hsl(var(--success))] font-bold mb-1">
                 <CheckCircle2 className="w-3.5 h-3.5" /> ITEM MATCHED · Auto-Filled
               </div>
-              <div>Fabric: <b>{decoded.fabric_type}</b></div>
-              <div>Color: <b>{decoded.color}</b></div>
-              <div>Item code: <b>{decoded.item_code}</b></div>
+              <div>Fabric: <b>{item.fabric_type}</b></div>
+              <div>Color: <b>{item.color}</b></div>
+              <div>Item code: <b>{expected}</b></div>
             </div>
           )}
 
           <div className="flex flex-col gap-1.5">
             <Label className="font-semibold text-sm flex flex-col leading-tight gap-0">
               <span>Quantity Received (Rolls)</span>
-              <span className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-normal">Jumlah Diterima (dapat berbeda dari produksi)</span>
+              <span className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-normal">
+                Jumlah Diterima · max {Math.max(0, (item.quantity_rolls || 0) - (item.received_qty || 0))} rolls
+              </span>
             </Label>
-            <Input type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)}
+            <Input type="number" min="1"
+              max={Math.max(1, (item.quantity_rolls || 0) - (item.received_qty || 0))}
+              value={qty} onChange={(e) => setQty(e.target.value)}
               className="rounded-none border-border font-mono h-11 text-lg"
               data-testid="inbound-qty" required />
             <div className="text-[10px] font-mono tracking-[0.18em] uppercase text-muted-foreground">
-              Expected from production: {item.quantity_rolls} rolls
+              Production done so far: {item.quantity_rolls} · already received: {item.received_qty || 0}
             </div>
           </div>
 
