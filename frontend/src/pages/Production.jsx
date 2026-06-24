@@ -39,7 +39,7 @@ export default function Production({ activeSection }) {
   }, [productions.length]);
 
   const previewCode = makeItemCode(form.fabric_type, form.color);
-  const active = filteredProductions.filter((p) => p.status === "active");
+  const active = filteredProductions.filter((p) => p.status === "active" || p.status === "partial_complete");
   const completed = filteredProductions.filter((p) => p.status === "completed");
 
   const onSubmit = async (e) => {

@@ -1,0 +1,24 @@
+{
+  "summary": "Iter8 frontend regression of the partial-roll-update visibility bug PASSED end-to-end. Logged in as production@textila.id and verified all three scenarios on a real partial_complete row (KAI-WHI 4/19): (1) partial_complete row REMAINS visible in Active Production tab, (2) doing another partial update (4 -> 9 of 19) keeps the row in Active and shows updated cumulative 9/19, never leaks into Completed, (3) completing to total (9 -> 19 of 19) correctly removes from Active and inserts into the Completed & Received history table. Initial Active table also showed 6 other partial_complete rows present (COT-NVY 12/30, TEN-SAK 1/4, COT-IVO 5/20, COT-IVO 25/40, TEN-SAK 2/3, KAI-WHI 4/19) confirming the active filter (status==='active' || status==='partial_complete') is wired correctly. PATCH /api/productions/{id}/progress returned and was reflected by AppContext refresh (toast: 'Progress diperbarui: 9/19 roll' then '19/19 roll').",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Production.jsx active filter at L42 (status === 'active' || status === 'partial_complete') is the correct fix; consider extracting these status strings into a shared constants module (e.g. lib/productionStatus.js) so future status additions don't get filtered out silently again.",
+    "ProgressDialog re-seeds its input value from props on open via setVal(String(Math.min(total, prev + Math.max(1, Math.floor(total/4))))) — this works but the eslint-disable on the dep array hides that the seed will not refresh if the user keeps the dialog open while completed_rolls changes elsewhere. Low priority.",
+    "server.py is still 1049+ LOC (carried over from iter6) — split into modules recommended."
+  ],
+  "updated_files": [],
+  "success_rate": { "backend": "n/a (frontend-only run)", "frontend": "100%" },
+  "test_credentials": "production@textila.id / Demo@2026 (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "None. Used existing seeded partial_complete row KAI-WHI 4/19 (id 38f509df-1c3c-4664-a5b5-840de20420f2). After completion it was moved into Completed history (Awaiting Scan).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The Indonesian-reported bug 'production row disappears after partial roll update' is FIXED. Active filter now matches 'active' OR 'partial_complete'. Verified via Playwright with a real partial_complete row: partial->partial keeps the row visible with updated counter, partial->full moves it to Completed & Received history. AppContext correctly refetches productions after PATCH /productions/{id}/progress so both tabs stay in sync. No regressions observed in the Active or Completed tables.",
+  "rca of the issue": "Iter7 introduced an over-narrow filter `productions.filter(p => p.status === 'active')` in Production.jsx so partial_complete rows (returned correctly by backend) were filtered out of Active AND were not 'completed' either, making them invisible. Fix: broaden Active filter to `status === 'active' || status === 'partial_complete'`; keep Completed filter strictly `status === 'completed'`. Verified working."
+}
