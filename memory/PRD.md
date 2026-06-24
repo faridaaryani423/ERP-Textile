@@ -24,6 +24,19 @@ Build a modern, responsive ERP web app mockup for a textile manufacturing & reta
 - **Sales / Penjualan** — create sales orders, view orders ledger.
 - **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
 
+## Iteration 4 (2026-02) — Item Codes · QR/Barcode · Scan-In/Out · Multi-Line PO · Surat Jalan
+
+- **Item codes** auto-generated from fabric + color (e.g. Cotton + Ivory White → `COT-IVO`). Catalog of 7 fabrics × 7 colors = 49 codes. `GET /api/items/catalog` and `GET /api/items/lookup/{code}` for live lookup with current `in_stock` count.
+- **Production Floor** now displays the item code on every production row + a **"Print QR/Barcode"** button per row that opens a print-ready label (QR via `qrcode.react` + CODE128 via `react-barcode`).
+- **Warehouse Inbound · Scan-In**: the old one-click "Approve to Stock" was replaced by a minimarket-style scan dialog. Warehouse types/scans the item code → details auto-fill on match → then enters the actual received qty (which becomes the stock quantity, can differ from the production qty). Wrong code is rejected server-side with `400 "does not match expected"`.
+- **Production / Owner visibility**: the new "Completed & Received" tab on Production shows each completed run's `received_qty`, `received_at`, and a pill (Received / Awaiting Scan).
+- **Sales: Multi-line PO** — one sales order can hold many fabric/color combos. `POST /api/sales-orders` accepts `items: [{fabric_type, color, quantity_rolls, unit_price}]`. Each line carries its own `item_code` + `shipped_rolls`. Order rows in the table are expandable to show line items.
+- **Warehouse Outbound · Scan-Out**: new menu listing sales orders bucketed by **pending / partial_send / complete**. Clicking a PO opens a dialog where the only allowed scans are item codes present on THAT PO, with qty capped at remaining-per-line. Save creates a Shipment batch with auto-generated `SJ-{order_number}-{batch:02d}` and emits a Surat Jalan event.
+- **Surat Jalan (delivery note) export**: printable HTML in a new window with company header, line table, totals, and signature blocks. Multiple batches per PO → multiple Surat Jalan documents.
+- **Sales: Shipment Status menu** — three sections (Pending / Partial Send / Complete) showing each PO and its surat-jalan export buttons.
+- **Accounting** unchanged in surface; works with multi-line orders via `normalize_sales_order()`.
+- Test report: iteration_4 → **18/18 backend tests pass, all frontend flows pass, 0 bugs**.
+
 ## Iteration 3 (2026-02) — Multi-Role + Purchasing + Payment Tracking + A/R · A/P
 
 - **Multi-role per user**: User model is now `roles: List[str]` (single-role field migrated on startup). Owner assigns one or more roles via checkboxes in the User Administration dialog. JWT carries the roles array.
