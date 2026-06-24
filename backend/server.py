@@ -47,8 +47,14 @@ COLOR_BY_CODE = {v: k for k, v in COLOR_CODES.items()}
 
 
 def make_item_code(fabric_type: str, color: str) -> str:
-    fc = FABRIC_CODES.get(fabric_type, fabric_type[:3].upper())
-    cc = COLOR_CODES.get(color, color.replace(" ", "")[:3].upper())
+    f = (fabric_type or "").strip()
+    c = (color or "").strip()
+    if len(f) < 3:
+        raise HTTPException(status_code=400, detail="fabric_type must be at least 3 characters")
+    if len(c) < 3:
+        raise HTTPException(status_code=400, detail="color must be at least 3 characters")
+    fc = FABRIC_CODES.get(f, f[:3].upper())
+    cc = COLOR_CODES.get(c, c.replace(" ", "")[:3].upper())
     return f"{fc}-{cc}"
 
 

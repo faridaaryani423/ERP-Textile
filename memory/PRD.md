@@ -24,6 +24,20 @@ Build a modern, responsive ERP web app mockup for a textile manufacturing & reta
 - **Sales / Penjualan** — create sales orders, view orders ledger.
 - **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
 
+## Iteration 6 (2026-02) — Custom Fabric/Color + RBAC Hardening + Atomic Shipment
+
+- **Production form accepts free-typed fabric & color** (combobox via `<input list=…>` + `<datalist>` backed by `/api/items/types`). Item code stays deterministic: `Tencel + Sakura Pink → TEN-SAK` every time. Backend now enforces min 3 chars on each to avoid junk codes like `A-B`.
+- New endpoint `GET /api/items/types` returns the union of built-in + previously-used custom values. `/api/items/lookup/{code}` falls back to DB lookup so custom codes (e.g. TEN-SAK) resolve correctly.
+- **Backend RBAC hardening** with new `require_roles(*roles)` dependency (owner is super-role):
+  - `POST /api/seed` → owner-only
+  - `POST /api/productions` + `PATCH /api/productions/{id}/complete` → production+owner
+  - `POST /api/warehouse/{id}/approve` → warehouse+owner
+  - `POST /api/sales-orders` + `/payment` → sales+owner
+  - `POST /api/shipments` → warehouse+owner
+  - `POST /api/purchase-orders` + `/payment` → purchasing+owner
+- **Atomic shipment writes**: `create_shipment()` now uses `$inc` on `items.$[el].shipped_rolls` with `arrayFilters`, then re-reads and rolls back any over-projection (returns HTTP 409 "Race detected"). Verified with 5 concurrent shipments of 3 rolls on a 10-roll PO → over-ship is prevented; `shipped_rolls` never exceeds `quantity_rolls`.
+- Test report: iteration_6 → **26/26 backend tests pass + 7/7 iter5 regression green, 100% frontend pass, 0 bugs**.
+
 ## Iteration 5 (2026-02) — Item Master + Date Filter Everywhere (H-7 default)
 
 - **Item codes are deterministic per fabric+color** (confirmed): `make_item_code()` is a pure function over the FABRIC_CODES + COLOR_CODES dicts, so every Cotton+Ivory White production yields `COT-IVO` — same code across all batches and dates.
