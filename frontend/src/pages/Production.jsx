@@ -11,11 +11,14 @@ import { toast } from "sonner";
 import { Factory, CheckCircle2, Loader2, PackageCheck, Clock, QrCode } from "lucide-react";
 import { ItemCodePrintButton } from "../components/ItemCodePrintButton";
 import { FABRICS, COLORS, makeItemCode } from "../lib/itemCode";
+import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
 const LINES = ["Line A", "Line B", "Line C"];
 
 export default function Production({ activeSection }) {
   const { productions, createProduction, completeProduction } = useApp();
+  const dr = useDateRange(7);
+  const filteredProductions = dr.filter(productions, "created_at");
   const [form, setForm] = useState({
     fabric_type: "Cotton", color: "Ivory White",
     quantity_rolls: "", operator: "Line A",
@@ -24,8 +27,8 @@ export default function Production({ activeSection }) {
   const [completingId, setCompletingId] = useState(null);
 
   const previewCode = makeItemCode(form.fabric_type, form.color);
-  const active = productions.filter((p) => p.status === "active");
-  const completed = productions.filter((p) => p.status === "completed");
+  const active = filteredProductions.filter((p) => p.status === "active");
+  const completed = filteredProductions.filter((p) => p.status === "completed");
 
   const onSubmit = async (e) => {
     e.preventDefault();
@@ -125,7 +128,7 @@ export default function Production({ activeSection }) {
               <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">Produksi Aktif · {active.length} running</div>
             </div>
             <span className="font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-              Tap "Print QR/Barcode" to label rolls before warehouse hand-off
+              Tap &quot;Print QR/Barcode&quot; to label rolls before warehouse hand-off
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -173,8 +176,11 @@ export default function Production({ activeSection }) {
           <div className="px-6 py-4 border-b border-border">
             <div className="font-display font-bold tracking-tight">Completed Production · Warehouse Reception Status</div>
             <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-              Status Penerimaan Gudang · {completed.length} entries
+              Status Penerimaan Gudang · {completed.length} entries in range
             </div>
+          </div>
+          <div className="px-6 pt-4">
+            <DateRangeFilter range={dr.range} setRange={dr.setRange} setPreset={dr.setPreset} clear={dr.clear} testid="prod-history-date-filter" />
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm" data-testid="production-history-table">

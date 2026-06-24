@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { decodeItemCode, ITEM_CODE_PATTERN } from "../lib/itemCode";
 import { fmtIDR } from "../lib/payment.jsx";
+import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
 /* =================================================================
    WAREHOUSE
@@ -287,8 +288,10 @@ function ScanRow({ scan, onChange, inputRef, decoded, expected, label = "Scan Ba
 
 /* ===================== OUTBOUND VIEW ===================== */
 function OutboundView({ salesOrders, shipments, createShipment }) {
-  const orders = salesOrders.filter((o) => o.shipment_status !== "complete");
-  const completedOrders = salesOrders.filter((o) => o.shipment_status === "complete");
+  const dr = useDateRange(7);
+  const filteredOrders = dr.filter(salesOrders, "created_at");
+  const orders = filteredOrders.filter((o) => o.shipment_status !== "complete");
+  const completedOrders = filteredOrders.filter((o) => o.shipment_status === "complete");
 
   const [pickOpen, setPickOpen] = useState(false);
   const [picked, setPicked] = useState(null);
@@ -310,9 +313,12 @@ function OutboundView({ salesOrders, shipments, createShipment }) {
           <div>
             <div className="font-display font-bold tracking-tight">Sales Orders to Ship</div>
             <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-              Daftar PO · {orders.length} need shipment · {completedOrders.length} completed
+              Daftar PO · {orders.length} need shipment · {completedOrders.length} completed (in range)
             </div>
           </div>
+        </div>
+        <div className="px-6 pt-4">
+          <DateRangeFilter range={dr.range} setRange={dr.setRange} setPreset={dr.setPreset} clear={dr.clear} testid="outbound-date-filter" />
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm" data-testid="outbound-table">

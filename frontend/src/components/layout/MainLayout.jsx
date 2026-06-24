@@ -9,6 +9,7 @@ import Sales from "../../pages/Sales";
 import Purchasing from "../../pages/Purchasing";
 import Accounting from "../../pages/Accounting";
 import UserAdmin from "../../pages/UserAdmin";
+import ItemMaster from "../../pages/ItemMaster";
 
 const DEFAULT_SECTION = {
   owner: "dashboard",
@@ -40,6 +41,7 @@ export default function MainLayout() {
       );
     }
     if (role === "owner" && activeSection === "users") return <UserAdmin />;
+    if (role === "warehouse" && activeSection === "item-master") return <ItemMaster />;
     switch (role) {
       case "owner":      return <OwnerDashboard activeSection={activeSection} />;
       case "production": return <Production activeSection={activeSection} />;

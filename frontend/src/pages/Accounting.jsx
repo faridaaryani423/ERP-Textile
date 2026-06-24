@@ -3,18 +3,23 @@ import { useApp } from "../context/AppContext";
 import { Card } from "../components/ui/card";
 import { ArrowUpRight, ArrowDownRight, Receipt, BookOpenCheck, CreditCard, HandCoins, AlertCircle } from "lucide-react";
 import { fmtIDR, paymentMeta, DeadlineBadge } from "../lib/payment.jsx";
+import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
 export default function Accounting({ activeSection }) {
   const { transactions, receivables, payables } = useApp();
+  const dr = useDateRange(7);
+  const filteredTx = dr.filter(transactions, "created_at");
+  const filteredReceivableItems = dr.filter(receivables.items || [], "created_at");
+  const filteredPayableItems = dr.filter(payables.items || [], "created_at");
 
   const summary = useMemo(() => {
     let rev = 0, exp = 0;
-    for (const t of transactions) {
+    for (const t of filteredTx) {
       if (t.type === "revenue") rev += t.amount;
       else if (t.type === "expense") exp += t.amount;
     }
     return { revenue: rev, expense: exp, net: rev - exp };
-  }, [transactions]);
+  }, [filteredTx]);
 
   return (
     <div data-testid="accounting-page">
@@ -44,10 +49,16 @@ export default function Accounting({ activeSection }) {
       </div>
 
       {activeSection === "receivables" && (
-        <ReceivablesSection rows={receivables.items || []} total={receivables.total_outstanding} />
+        <>
+          <DateRangeFilter range={dr.range} setRange={dr.setRange} setPreset={dr.setPreset} clear={dr.clear} testid="acc-receivables-date-filter" />
+          <ReceivablesSection rows={filteredReceivableItems} total={filteredReceivableItems.reduce((a, b) => a + (b.total - (b.amount_paid || 0)), 0)} />
+        </>
       )}
       {activeSection === "payables" && (
-        <PayablesSection rows={payables.items || []} total={payables.total_outstanding} />
+        <>
+          <DateRangeFilter range={dr.range} setRange={dr.setRange} setPreset={dr.setPreset} clear={dr.clear} testid="acc-payables-date-filter" />
+          <PayablesSection rows={filteredPayableItems} total={filteredPayableItems.reduce((a, b) => a + (b.total - (b.amount_paid || 0)), 0)} />
+        </>
       )}
       {(activeSection === "transactions" || activeSection === "ledger" || !activeSection) && (
         <Card className="rounded-none border-border" data-testid="ledger-card">
@@ -58,9 +69,12 @@ export default function Accounting({ activeSection }) {
                 {activeSection === "ledger" ? "General Ledger" : "Recent Transactions"}
               </div>
               <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-                {activeSection === "ledger" ? "Buku Besar" : "Transaksi Terbaru"} · {transactions.length} entries
+                {activeSection === "ledger" ? "Buku Besar" : "Transaksi Terbaru"} · {filteredTx.length} of {transactions.length} in range
               </div>
             </div>
+          </div>
+          <div className="px-6 pt-4">
+            <DateRangeFilter range={dr.range} setRange={dr.setRange} setPreset={dr.setPreset} clear={dr.clear} testid="acc-txn-date-filter" />
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm" data-testid="transactions-table">
@@ -70,10 +84,10 @@ export default function Accounting({ activeSection }) {
                 </tr>
               </thead>
               <tbody>
-                {transactions.length === 0 && (
-                  <tr><td colSpan={5} className="px-6 py-10 text-center text-muted-foreground">No transactions yet.</td></tr>
+                {filteredTx.length === 0 && (
+                  <tr><td colSpan={5} className="px-6 py-10 text-center text-muted-foreground">No transactions in this range.</td></tr>
                 )}
-                {transactions.map((t) => (
+                {filteredTx.map((t) => (
                   <tr key={t.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`txn-row-${t.ref}`}>
                     <Td mono className="text-xs text-muted-foreground">
                       {new Date(t.created_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}

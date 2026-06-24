@@ -3,7 +3,7 @@ import { useApp } from "../../context/AppContext";
 import {
   LayoutDashboard, Factory, Warehouse as WarehouseIcon, ShoppingCart,
   Receipt, Activity, Boxes, FileText, ClipboardList, BookOpenCheck, TrendingUp, Users,
-  ShoppingBag, Truck, CreditCard, HandCoins, ScanLine, PackageCheck,
+  ShoppingBag, Truck, CreditCard, HandCoins, ScanLine, PackageCheck, Package,
 } from "lucide-react";
 
 const NAV = {
@@ -24,6 +24,7 @@ const NAV = {
     { key: "inbound-pending", en: "Inbound · Scan In", id: "Penerimaan · Scan Masuk", icon: ScanLine },
     { key: "in-stock", en: "In Stock", id: "Stok Tersedia", icon: WarehouseIcon },
     { key: "outbound-shipments", en: "Outbound · Scan Out", id: "Pengiriman · Scan Keluar", icon: Truck },
+    { key: "item-master", en: "Item Master", id: "Master Barang", icon: Package },
   ],
   purchasing: [
     { key: "create-po", en: "Create Purchase Order", id: "Buat Pesanan Pembelian", icon: ShoppingBag },

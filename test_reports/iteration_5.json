@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 5 (deterministic item codes + Item Master page + DateRangeFilter H-7 default on 11 lists) tested end-to-end. Backend pytest: 25/25 pass (18 iter4 + 7 new iter5) in /app/backend/tests/test_iteration5.py. Key new tests: POST /api/productions twice for Cotton+Ivory White → both return item_code='COT-IVO' (deterministic per fabric+color, not per batch). Six other fabric/color combos verified (POL-NVY, RAY-EMR, LIN-CHC, SLK-BRG, DEN-IDG, WOL-MUS). /api/items/catalog still returns the 49 combos and /api/items/lookup matches production codes. Frontend Playwright: warehouse sidebar shows nav-item-master; item-master-page renders item-master-card + item-master-table with all 49 codes (verified COT-IVO row visible). item-master-search filters live: 'COT-IVO' → 1 row, 'Cotton' → 7 rows. All 11 DateRangeFilter instances verified — sales-orders-date-filter, receivables-date-filter, shipment-date-filter, po-list-date-filter, payables-date-filter, acc-txn-date-filter, acc-receivables-date-filter, acc-payables-date-filter, prod-history-date-filter, outbound-date-filter, livefeed-date-filter. Each: default range = from=(today-7) to=today; preset-30 sets from=today-30; clear sets both to ''; preset-7/30/90 testids present. Out-of-range behavior verified on sales-orders: default H-7 shows 4 order rows, future-range hides them (table empty-state), clear/All restores 4 rows.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/seed (force=true)", "issue": "seed_admin only re-syncs the OWNER password if it mismatches the existing hash; sample demo users (production/warehouse/purchasing/sales/accounting/supervisor) are only inserted when missing. If a demo user already exists with a different/legacy password hash, force-seed does NOT repair it. Concretely: purchasing@textila.id existed in DB but its hash did not match 'Demo@2026' → login returned 401. We fixed it for this test session by PATCH /api/users/{id} {password:'Demo@2026'} as owner. Recommend extending seed_admin to also call update_one with verify-then-rehash for the sample list, mirroring the owner branch."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Login page Quick Demo Logins", "issues": ["Purchasing demo chip is missing from the quick-login grid (only Owner, Production, Warehouse, Sales, Accounting are shown). Add the 'Purchasing' chip for parity with the other roles, and consider adding 'Supervisor' (multi-role) too."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration5.py", "/app/backend/tests/test_iteration4.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "(minor) Extend seed_admin in /app/backend/server.py to repair sample demo-user passwords when their hash does not match (currently only the owner password is repaired on re-seed). Right now if a demo user's hash gets out of sync, even POST /api/seed?force=true cannot fix it; the only workaround is owner-PATCH on /api/users/{id}.",
+    "(minor) Add 'Purchasing' (and optionally 'Supervisor') quick-login chip to the LoginPage so the demo grid covers every seeded role.",
+    "(observation) `dr` state in Purchasing.jsx, Sales.jsx, Accounting.jsx is one shared useDateRange instance for two/three sub-views inside the same module. This is intentional UX (the filter sticks across switches in the same module) but worth confirming with the PRD; if independent state per page is preferred, move useDateRange into each sub-view."
+  ],
+  "critical_code_review_comments": [
+    "useDateRange in DateRangeFilter.jsx uses `String(raw).slice(0,10)` for date comparison — works for ISO YYYY-MM-DD prefixes and is timezone-safe; good.",
+    "useDateRange treats rows with no date field as visible (return true), so legacy/migrated rows without created_at won't disappear; reasonable default for the demo.",
+    "Item codes deterministic guarantee comes from make_item_code (pure function over FABRIC_CODES + COLOR_CODES dicts) — there is NO per-production randomness; codes will remain stable across batches as long as those dicts stay constant.",
+    "ItemMaster aggregates in_stock client-side from polled stock list — if the polling interval is large, the count can lag behind reality; acceptable for the demo. Backend /api/items/lookup/{code} already returns server-side in_stock so the UI could call that endpoint per row for accuracy if needed."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration5.py (new — 7 tests, 2s runtime)",
+    "/app/test_reports/pytest/pytest_results.xml (regenerated)"
+  ],
+  "success_rate": {"backend": "100% (25/25 across iter4+iter5)", "frontend": "100% on all iteration-5 flows (Item Master + 11 DateRangeFilter instances)"},
+  "test_credentials": "owner@textila.id/Owner@2026 works; warehouse, sales, accounting, production all work with Demo@2026; purchasing@textila.id was repaired during this session via owner-PATCH to Demo@2026 (see backend minor issue).",
+  "seed_data_creation": "POST /api/seed?force=true called once via owner header before backend test module + before Playwright UI run.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "All iter5 testids confirmed present and behaving correctly: nav-item-master, item-master-page, item-master-card, item-master-table, item-master-search, item-master-row-{CODE}, item-master-note. DateRangeFilter testids: {prefix}-from, {prefix}-to, {prefix}-preset-7|30|90, {prefix}-clear — verified for all 11 prefixes listed in the review_request. Sales/Purchasing/Accounting pages share ONE useDateRange instance across their sub-views (intentional). Iter4 contract still holds: 49 catalog combos, multi-line sales orders, shipments+SJ auto-gen, scan-in/out, RBAC. The ONLY thing the main agent should fix is seed_admin not repairing demo-user passwords on re-seed (currently only owner is repaired). Test report XML at /app/test_reports/pytest/pytest_results.xml.",
+  "rca of the issue": "purchasing@textila.id login 401 — RCA: seed_admin() in /app/backend/server.py lines ~947-973 handles the OWNER user with an explicit verify-then-update branch (`if not verify_password(admin_password, existing.get('password_hash','')): update_one(...)`), but for the `sample` list of demo users it only does `if await db.users.find_one(...) is None: insert_one(...)`. Therefore a pre-existing demo user whose password_hash drifted (e.g., due to an earlier code revision or a manual PATCH that was later forgotten) is never repaired by POST /api/seed?force=true. Reproduction: POST /api/auth/login {purchasing@textila.id, Demo@2026} → 401 even after force-seed; GET /api/users shows the user exists. Mitigation applied: owner PATCH /api/users/{id} {password:'Demo@2026'} → 200, login then succeeds. Long-term fix: mirror the owner repair branch for the entire sample list inside seed_admin."
+}

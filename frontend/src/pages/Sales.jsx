@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { fmtIDR, paymentMeta, DeadlineBadge, StatusPill } from "../lib/payment.jsx";
 import { FABRICS, COLORS, makeItemCode } from "../lib/itemCode";
+import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
 function defaultDeadline(d = 14) {
   const x = new Date(); x.setDate(x.getDate() + d);
@@ -26,6 +27,8 @@ const blankLine = () => ({ fabric_type: "Cotton", color: "Ivory White", quantity
 
 export default function Sales({ activeSection }) {
   const { salesOrders, shipments, createSalesOrder, updateSalesPayment } = useApp();
+  const dr = useDateRange(7);
+  const filteredOrders = dr.filter(salesOrders, "created_at");
   const [form, setForm] = useState({ customer: "", payment_due_date: defaultDeadline(), items: [blankLine()] });
   const [submitting, setSubmitting] = useState(false);
 
@@ -86,14 +89,15 @@ export default function Sales({ activeSection }) {
   };
 
   const receivables = useMemo(
-    () => salesOrders.filter((o) => (o.amount_paid || 0) < o.total),
-    [salesOrders]
+    () => filteredOrders.filter((o) => (o.amount_paid || 0) < o.total),
+    [filteredOrders]
   );
 
   if (activeSection === "sales-receivables") {
     return (
       <div data-testid="sales-receivables-page">
         <PageHeader title="PENDING FROM CLIENTS" sub="Piutang Pelanggan · Outstanding Receivables" />
+        <DateRangeFilter range={dr.range} setRange={dr.setRange} setPreset={dr.setPreset} clear={dr.clear} testid="receivables-date-filter" />
         <ReceivablesTable rows={receivables} onPay={openPay} />
         <PayDialog open={payOpen} setOpen={setPayOpen} order={payOrder} amount={payAmount} setAmount={setPayAmount} submitting={paySubmitting} onSubmit={onPaySubmit} />
       </div>
@@ -104,7 +108,8 @@ export default function Sales({ activeSection }) {
     return (
       <div data-testid="shipment-status-page">
         <PageHeader title="SHIPMENT STATUS" sub="Status Pengiriman · Pending · Partial · Complete" />
-        <ShipmentStatusView orders={salesOrders} shipments={shipments} />
+        <DateRangeFilter range={dr.range} setRange={dr.setRange} setPreset={dr.setPreset} clear={dr.clear} testid="shipment-date-filter" />
+        <ShipmentStatusView orders={filteredOrders} shipments={shipments} />
       </div>
     );
   }
@@ -234,14 +239,17 @@ export default function Sales({ activeSection }) {
           <div>
             <div className="font-display font-bold tracking-tight">Sales Orders</div>
             <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-              Daftar Pesanan · {salesOrders.length} total · {receivables.length} with outstanding
+              Daftar Pesanan · {filteredOrders.length} of {salesOrders.length} in range · {receivables.length} with outstanding
             </div>
           </div>
           <span className="font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground flex items-center gap-2">
             <CalendarClock className="w-3.5 h-3.5" /> Click row to expand line items
           </span>
         </div>
-        <SalesOrderList orders={salesOrders} onPay={openPay} />
+        <div className="px-6 pt-4">
+          <DateRangeFilter range={dr.range} setRange={dr.setRange} setPreset={dr.setPreset} clear={dr.clear} testid="sales-orders-date-filter" />
+        </div>
+        <SalesOrderList orders={filteredOrders} onPay={openPay} />
       </Card>
 
       <PayDialog open={payOpen} setOpen={setPayOpen} order={payOrder} amount={payAmount} setAmount={setPayAmount} submitting={paySubmitting} onSubmit={onPaySubmit} />

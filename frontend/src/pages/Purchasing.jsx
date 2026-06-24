@@ -13,6 +13,7 @@ import {
 import { toast } from "sonner";
 import { ShoppingBag, Loader2, Wallet, HandCoins, CalendarClock, AlertCircle, Truck } from "lucide-react";
 import { fmtIDR, paymentMeta, DeadlineBadge, StatusPill } from "../lib/payment.jsx";
+import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
 const UNITS = ["kg", "m", "roll", "ltr", "pcs"];
 
@@ -23,6 +24,8 @@ function defaultDeadline(days = 14) {
 
 export default function Purchasing({ activeSection }) {
   const { purchaseOrders, createPurchaseOrder, updatePurchasePayment } = useApp();
+  const dr = useDateRange(7);
+  const filteredPOs = dr.filter(purchaseOrders, "created_at");
   const [form, setForm] = useState({
     supplier: "", item_description: "",
     quantity: "", unit: "kg", unit_price: "",
@@ -74,14 +77,15 @@ export default function Purchasing({ activeSection }) {
   };
 
   const payables = useMemo(
-    () => purchaseOrders.filter((p) => (p.amount_paid || 0) < p.total),
-    [purchaseOrders]
+    () => filteredPOs.filter((p) => (p.amount_paid || 0) < p.total),
+    [filteredPOs]
   );
 
   if (activeSection === "po-payables") {
     return (
       <div data-testid="purchasing-payables-page">
         <PageHeader title="PENDING TO SUPPLIERS" sub="Hutang ke Pemasok · Outstanding Payables" />
+        <DateRangeFilter range={dr.range} setRange={dr.setRange} setPreset={dr.setPreset} clear={dr.clear} testid="payables-date-filter" />
         <PayablesTable rows={payables} onPay={openPay} />
         <PayDialog open={payOpen} setOpen={setPayOpen} po={payPO} amount={payAmount} setAmount={setPayAmount} submitting={paySubmitting} onSubmit={onPaySubmit} />
       </div>
@@ -186,13 +190,16 @@ export default function Purchasing({ activeSection }) {
             <div>
               <div className="font-display font-bold tracking-tight">Purchase Orders</div>
               <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-                Daftar PO · {purchaseOrders.length} total · {payables.length} with outstanding balance
+                Daftar PO · {filteredPOs.length} of {purchaseOrders.length} in range · {payables.length} outstanding
               </div>
             </div>
           </div>
           <span className="flex items-center gap-2 font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
             <CalendarClock className="w-3.5 h-3.5" /> Record outgoing payment per PO
           </span>
+        </div>
+        <div className="px-6 pt-4">
+          <DateRangeFilter range={dr.range} setRange={dr.setRange} setPreset={dr.setPreset} clear={dr.clear} testid="po-list-date-filter" />
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm" data-testid="po-table">
@@ -205,7 +212,7 @@ export default function Purchasing({ activeSection }) {
               {purchaseOrders.length === 0 && (
                 <tr><td colSpan={11} className="px-6 py-10 text-center text-muted-foreground">No purchase orders yet.</td></tr>
               )}
-              {purchaseOrders.map((p) => {
+              {filteredPOs.map((p) => {
                 const meta = paymentMeta(p);
                 return (
                   <tr key={p.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`po-row-${p.po_number}`}>

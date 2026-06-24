@@ -7,6 +7,7 @@ import {
   Banknote, Factory, PackageOpen, Activity, ShoppingCart, CheckCircle2,
   Warehouse as WarehouseIcon, ArrowUpRight, ArrowDownRight,
 } from "lucide-react";
+import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
 const fmtRupiah = (n) =>
   new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(n || 0);
@@ -161,7 +162,7 @@ export default function OwnerDashboard({ activeSection }) {
       <div data-testid="owner-live-feed-page">
         {Header}
         <h2 className="font-display text-2xl font-bold tracking-tight mb-4">Live Factory Feed</h2>
-        <LiveFeed events={events} fullHeight />
+        <LiveFeedFiltered events={events} />
       </div>
     );
   }
@@ -227,6 +228,17 @@ function Stat({ label, sub, value }) {
       </div>
       <span className="font-mono text-2xl font-bold">{value}</span>
     </li>
+  );
+}
+
+function LiveFeedFiltered({ events }) {
+  const dr = useDateRange(7);
+  const filtered = dr.filter(events, "created_at");
+  return (
+    <>
+      <DateRangeFilter range={dr.range} setRange={dr.setRange} setPreset={dr.setPreset} clear={dr.clear} testid="livefeed-date-filter" />
+      <LiveFeed events={filtered} fullHeight />
+    </>
   );
 }
 
