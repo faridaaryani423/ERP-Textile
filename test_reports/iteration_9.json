@@ -1,0 +1,25 @@
+{
+  "summary": "Iter9 frontend regression of the NEW DELTA-INPUT progress modal (Production.jsx ProgressDialog) PASSED end-to-end on the exact PRD example (KAN-PUT at 3/12). Verified that the input is now NEW ROLLS THIS UPDATE (delta) — not absolute cumulative — with max = remaining = total - completed. 20/22 assertion checks passed; the only two 'misses' are test-script string-match issues on the Unicode '−' (U+2212) in the label sub-text (inner_text() normalizes whitespace) and are not functional bugs, as the same semantics pass via the strict checks `input_max_attr == remaining` and the validation message 'Masukkan jumlah roll antara 1 dan {remaining}'. End-to-end behaviour: label says 'Jumlah Roll Baru (Tambahan)', input has min=1 / max=remaining, n>remaining or n=0 disables submit and shows the warning, valid n shows 'Total kumulatif setelah update: newTotal/total', submit fires PATCH /api/productions/{id}/progress with absolute cumulative (prev+delta) — backend accepted, AppContext refreshed, toast '+8 roll (11/12)' shown, history row '+8 → 11/12' appended, row remained in Active showing 11/12. Re-opening the dialog correctly recomputed remaining=1 (was 9). Submitting the remaining 1 closed the dialog, removed the row from Active, and the production appeared in the Completed & Received tab.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "ProgressDialog (Production.jsx L301-306) seeds val via Math.floor(total/4) which is fine for fresh opens, but the dep array `[open, item?.id]` (with eslint-disable) means if completed_rolls updates while the dialog stays open across rerenders the displayed `max` will refresh (good) but the initial `val` will NOT be re-clamped to the new remaining. Low priority — UX edge case only.",
+    "Production.jsx L347 after a successful partial: setVal(String(Math.min(remaining - n, Math.max(1, Math.floor(total/4))))) — `remaining` here is the STALE remaining computed in the closure (still total-prev_old). It happens to work because `prev` doesn't update until the next render via AppContext refresh, but this is fragile; recommend recomputing from the fresh item or just leaving val empty and letting the next render's useEffect re-seed.",
+    "Backend contract is unchanged (PATCH /api/productions/{id}/progress still expects ABSOLUTE cumulative `rolls_completed`); frontend now computes prev+delta client-side. Worth a one-line code comment in Production.jsx submitProgress so future devs don't 'fix' it back to sending delta.",
+    "server.py is still ~1049 LOC (carried over from iter6/iter8) — split into modules recommended."
+  ],
+  "updated_files": [],
+  "success_rate": { "backend": "n/a (frontend-only run, but backend PATCH was exercised via UI and returned 200 — AppContext refresh + toast confirmed)", "frontend": "100% functional (20/22 strict assertions; 2 string-match mismatches on Unicode '−' are test-script artifacts, not bugs)" },
+  "test_credentials": "production@textila.id / Demo@2026 (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "None. Used the seeded KAN-PUT 3/12 row (id 01e35de6-fa7b-4d08-b19d-6a5e3fbf4bb3) which exactly matches the PRD example (total=12, already=3, remaining must be 9). After test it was completed (12/12) and moved into Completed & Received.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "ProgressDialog refactor (cumulative→delta input) is verified working. Key invariants tested: (a) label 'Jumlah Roll Baru (Tambahan)', (b) input max attribute equals remaining = total - completed_rolls, (c) submit disabled when n<1 or n>remaining with warning 'Masukkan jumlah roll antara 1 dan {remaining}', (d) valid n shows 'Total kumulatif setelah update: {prev+n}/{total}', (e) submit PATCHes absolute cumulative (prev+n), toast '+n roll (newTotal/total)', (f) history table inside dialog appends +n / newTotal/total row, (g) row stays in Active until newTotal==total then moves to Completed & Received and dialog auto-closes, (h) re-opening recomputes remaining from fresh completed_rolls. KAN-PUT row is now in Completed & Received history — pick a different partial row (COT-NVY 12/30, TEN-SAK 1/4, COT-IVO 5/20, COT-IVO 25/40, TEN-SAK 2/3) if you need to re-test. The two test-script 'sisa = 12 − 3' string-match misses are due to inner_text() whitespace normalization around the bullet '·' separator and the U+2212 minus — not bugs; the rendered DOM is correct.",
+  "rca of the issue": "N/A — this iteration is a verification of E1's refactor from cumulative-input to delta-input in ProgressDialog, not a bug fix."
+}

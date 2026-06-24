@@ -295,11 +295,12 @@ function ProgressDialog({ open, setOpen, item, onSubmit }) {
 
   const prev = item?.completed_rolls || 0;
   const total = item?.quantity_rolls || 0;
+  const remaining = Math.max(0, total - prev);
   const updates = item?.updates || [];
 
   useEffect(() => {
     if (open && item) {
-      setVal(String(Math.min(total, prev + Math.max(1, Math.floor(total / 4)))));
+      setVal(String(Math.min(remaining, Math.max(1, Math.floor(total / 4)))));
       setTimeout(() => inputRef.current?.focus(), 60);
     }
   }, [open, item?.id]); // eslint-disable-line
@@ -329,20 +330,21 @@ function ProgressDialog({ open, setOpen, item, onSubmit }) {
   }));
 
   const n = parseInt(val, 10);
-  const valid = n && n > prev && n <= total;
+  const valid = n && n >= 1 && n <= remaining;
+  const newTotal = prev + (n || 0);
 
   const submit = async (e) => {
     e?.preventDefault();
     if (!valid) {
-      toast.error(`Masukkan nilai antara ${prev + 1} dan ${total}`);
+      toast.error(`Masukkan jumlah roll antara 1 dan ${remaining}`);
       return;
     }
     setBusy(true);
     try {
-      await onSubmit(item.id, n);
-      toast.success(`Progress diperbarui: ${n}/${total} roll`);
-      if (n >= total) setOpen(false);
-      else setVal(String(Math.min(total, n + Math.max(1, Math.floor(total / 4)))));
+      await onSubmit(item.id, prev + n);
+      toast.success(`Progress diperbarui: +${n} roll (${prev + n}/${total})`);
+      if (prev + n >= total) setOpen(false);
+      else setVal(String(Math.min(remaining - n, Math.max(1, Math.floor(total / 4)))));
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Gagal memperbarui progress");
     } finally {
@@ -400,25 +402,30 @@ function ProgressDialog({ open, setOpen, item, onSubmit }) {
         <form onSubmit={submit} className="space-y-3">
           <div className="flex flex-col gap-1.5">
             <Label className="font-semibold text-sm flex flex-col leading-tight gap-0">
-              <span>Total Roll Selesai (Baru)</span>
+              <span>Jumlah Roll Baru (Tambahan)</span>
               <span className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-normal">
-                Total kumulatif · harus &gt; {prev}, ≤ {total} · jam mengikuti waktu input
+                Roll yang diselesaikan update ini · max {remaining} (sisa = {total} − {prev}) · jam mengikuti waktu input
               </span>
             </Label>
             <Input
               ref={inputRef}
               type="number"
-              min={prev + 1}
-              max={total}
+              min={1}
+              max={remaining}
               value={val}
               onChange={(e) => setVal(e.target.value)}
               className="rounded-none border-border font-mono h-11 text-lg"
               data-testid="progress-input"
             />
-            {val && !valid && (
-              <p className="text-xs text-[hsl(var(--warning))] font-mono">Masukkan nilai antara {prev + 1} dan {total}.</p>
+            {valid && (
+              <p className="text-xs text-muted-foreground font-mono">
+                Total kumulatif setelah update: <b className="text-foreground">{newTotal}/{total}</b>
+              </p>
             )}
-            {valid && n >= total && (
+            {val && !valid && (
+              <p className="text-xs text-[hsl(var(--warning))] font-mono">Masukkan jumlah roll antara 1 dan {remaining}.</p>
+            )}
+            {valid && newTotal >= total && (
               <p className="text-xs text-[hsl(var(--success))] font-mono flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" /> Update ini akan MENYELESAIKAN produksi.
               </p>
