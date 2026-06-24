@@ -24,6 +24,14 @@ Build a modern, responsive ERP web app mockup for a textile manufacturing & reta
 - **Sales / Penjualan** — create sales orders, view orders ledger.
 - **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
 
+## Iteration 7 (2026-06) — Partial Production + Warehouse Receive Cap + Custom Scan + Progress Dialog
+
+- **Partial Production Updates**: new `PATCH /api/productions/{id}/progress` accepts an absolute cumulative `rolls_completed` (must be > current, ≤ total). Appends `{at, from, to, delta}` to `updates[]`, sets status `partial_complete`; reaching total flips to `completed`. Response now re-fetches the doc so `updates[]` is echoed back.
+- **Progress Dialog (Production.jsx → ProgressDialog)**: replaced the old `window.prompt` with a modal showing a full update timeline — **Jam Input · + Roll · Kumulatif · Durasi** (duration between consecutive updates, first measured from `created_at`). Includes a 'Produksi dimulai' start row and a validated cumulative-roll input. Jam mengikuti waktu input. data-testids: `progress-dialog`, `progress-history-table`, `progress-input`, `progress-submit`, `btn-progress-{id}`.
+- **Warehouse over-receive bug fixed**: `POST /api/warehouse/{id}/approve` caps cumulative received qty to `quantity_rolls`; rejects excess with 400. Partial receipt → `partial_received`, full → `in_stock`. Frontend qty input maxed at `quantity_rolls - received_qty`.
+- **Custom item-code scan fixed**: InboundScanDialog now matches via regex `/^[A-Z0-9]{2,5}-[A-Z0-9]{2,5}$/` so custom codes (e.g. TEN-SAK, SYN-PUT) are accepted, not just built-in catalog codes.
+- Test report: iteration_7 → **7/7 backend tests pass + regression green; frontend dialog verified live via screenshot (history row + timestamp + duration render correctly).**
+
 ## Iteration 6 (2026-02) — Custom Fabric/Color + RBAC Hardening + Atomic Shipment
 
 - **Production form accepts free-typed fabric & color** (combobox via `<input list=…>` + `<datalist>` backed by `/api/items/types`). Item code stays deterministic: `Tencel + Sakura Pink → TEN-SAK` every time. Backend now enforces min 3 chars on each to avoid junk codes like `A-B`.

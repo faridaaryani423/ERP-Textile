@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/AppContext";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
@@ -7,8 +7,11 @@ import { Label } from "../components/ui/label";
 import {
   Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
 } from "../components/ui/select";
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
+} from "../components/ui/dialog";
 import { toast } from "sonner";
-import { Factory, CheckCircle2, Loader2, PackageCheck, Clock, QrCode } from "lucide-react";
+import { Factory, CheckCircle2, Loader2, PackageCheck, Clock, QrCode, TrendingUp, History, Plus } from "lucide-react";
 import { ItemCodePrintButton } from "../components/ItemCodePrintButton";
 import { FABRICS, COLORS, makeItemCode } from "../lib/itemCode";
 import { api } from "../lib/api";
@@ -26,6 +29,8 @@ export default function Production({ activeSection }) {
   });
   const [submitting, setSubmitting] = useState(false);
   const [completingId, setCompletingId] = useState(null);
+  const [progressItem, setProgressItem] = useState(null);
+  const [progressOpen, setProgressOpen] = useState(false);
 
   // Load dynamic fabric/color suggestions (built-in + any custom values previously entered)
   const [types, setTypes] = useState({ fabrics: FABRICS, colors: COLORS });
@@ -60,24 +65,13 @@ export default function Production({ activeSection }) {
     finally { setCompletingId(null); }
   };
 
-  const onUpdateProgress = async (p) => {
-    const prev = p.completed_rolls || 0;
-    const ans = window.prompt(
-      `Update completed rolls for [${p.item_code}]\n\nCurrent: ${prev} of ${p.quantity_rolls}\nEnter NEW total completed (must be > ${prev}, ≤ ${p.quantity_rolls}):`,
-      String(Math.min(p.quantity_rolls, prev + Math.max(1, Math.floor(p.quantity_rolls / 4))))
-    );
-    if (ans == null) return;
-    const n = parseInt(ans, 10);
-    if (!n || n <= prev || n > p.quantity_rolls) {
-      toast.error(`Enter a value between ${prev + 1} and ${p.quantity_rolls}`);
-      return;
-    }
-    try {
-      await updateProductionProgress(p.id, n);
-      toast.success(`Progress updated: ${n}/${p.quantity_rolls} rolls`);
-    } catch (e) {
-      toast.error(e?.response?.data?.detail || "Failed to update progress");
-    }
+  const onUpdateProgress = (p) => {
+    setProgressItem(p);
+    setProgressOpen(true);
+  };
+
+  const submitProgress = async (id, newTotal) => {
+    await updateProductionProgress(id, newTotal);
   };
 
   const fmtDur = (fromIso) => {
@@ -284,7 +278,164 @@ export default function Production({ activeSection }) {
           </div>
         </Card>
       )}
+      <ProgressDialog
+        open={progressOpen}
+        setOpen={setProgressOpen}
+        item={progressItem ? (productions.find((p) => p.id === progressItem.id) || progressItem) : null}
+        onSubmit={submitProgress}
+      />
     </div>
+  );
+}
+
+function ProgressDialog({ open, setOpen, item, onSubmit }) {
+  const [val, setVal] = useState("");
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef(null);
+
+  const prev = item?.completed_rolls || 0;
+  const total = item?.quantity_rolls || 0;
+  const updates = item?.updates || [];
+
+  useEffect(() => {
+    if (open && item) {
+      setVal(String(Math.min(total, prev + Math.max(1, Math.floor(total / 4)))));
+      setTimeout(() => inputRef.current?.focus(), 60);
+    }
+  }, [open, item?.id]); // eslint-disable-line
+
+  if (!item) return null;
+
+  const fmtTime = (iso) =>
+    iso ? new Date(iso).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+
+  const fmtGap = (fromIso, toIso) => {
+    if (!fromIso || !toIso) return "—";
+    const ms = new Date(toIso).getTime() - new Date(fromIso).getTime();
+    if (ms < 0) return "—";
+    const m = Math.floor(ms / 60000);
+    if (m < 1) return "<1m";
+    if (m < 60) return `${m}m`;
+    const h = Math.floor(m / 60);
+    return `${h}j ${m % 60}m`;
+  };
+
+  // Build timeline rows: start → each update, with duration from previous moment
+  const rows = updates.map((u, i) => ({
+    at: u.at,
+    delta: u.delta,
+    to: u.to,
+    gapFrom: i === 0 ? item.created_at : updates[i - 1].at,
+  }));
+
+  const n = parseInt(val, 10);
+  const valid = n && n > prev && n <= total;
+
+  const submit = async (e) => {
+    e?.preventDefault();
+    if (!valid) {
+      toast.error(`Masukkan nilai antara ${prev + 1} dan ${total}`);
+      return;
+    }
+    setBusy(true);
+    try {
+      await onSubmit(item.id, n);
+      toast.success(`Progress diperbarui: ${n}/${total} roll`);
+      if (n >= total) setOpen(false);
+      else setVal(String(Math.min(total, n + Math.max(1, Math.floor(total / 4)))));
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Gagal memperbarui progress");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="rounded-none border-border max-w-lg" data-testid="progress-dialog">
+        <DialogHeader>
+          <DialogTitle className="font-display text-2xl tracking-tighter flex items-center gap-2">
+            <TrendingUp className="w-5 h-5 text-secondary" /> Update Progress · {item.item_code}
+          </DialogTitle>
+          <DialogDescription className="font-mono text-[10px] tracking-[0.22em] uppercase">
+            {item.color} {item.fabric_type} · {prev}/{total} roll selesai
+          </DialogDescription>
+        </DialogHeader>
+
+        {/* History timeline */}
+        <div className="border border-border" data-testid="progress-history">
+          <div className="px-3 py-2 border-b border-border bg-accent/30 flex items-center gap-2 text-[10px] tracking-[0.22em] uppercase text-muted-foreground font-mono">
+            <History className="w-3.5 h-3.5" /> Riwayat Update · Jam & Durasi
+          </div>
+          <table className="w-full text-sm" data-testid="progress-history-table">
+            <thead>
+              <tr className="border-b border-border bg-accent/10">
+                <th className="text-left px-3 py-2 text-[10px] tracking-[0.18em] uppercase text-muted-foreground font-mono">Jam Input</th>
+                <th className="text-left px-3 py-2 text-[10px] tracking-[0.18em] uppercase text-muted-foreground font-mono">+ Roll</th>
+                <th className="text-left px-3 py-2 text-[10px] tracking-[0.18em] uppercase text-muted-foreground font-mono">Kumulatif</th>
+                <th className="text-right px-3 py-2 text-[10px] tracking-[0.18em] uppercase text-muted-foreground font-mono">Durasi</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="border-b border-border">
+                <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{fmtTime(item.created_at)}</td>
+                <td className="px-3 py-2 font-mono text-xs text-muted-foreground" colSpan={2}>Produksi dimulai</td>
+                <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground">—</td>
+              </tr>
+              {rows.length === 0 && (
+                <tr><td colSpan={4} className="px-3 py-4 text-center text-muted-foreground text-xs font-mono">Belum ada update parsial.</td></tr>
+              )}
+              {rows.map((r, i) => (
+                <tr key={i} className="border-b border-border last:border-0" data-testid={`progress-history-row-${i}`}>
+                  <td className="px-3 py-2 font-mono text-xs">{fmtTime(r.at)}</td>
+                  <td className="px-3 py-2 font-mono text-secondary font-semibold">+{r.delta}</td>
+                  <td className="px-3 py-2 font-mono">{r.to}/{total}</td>
+                  <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground">{fmtGap(r.gapFrom, r.at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <form onSubmit={submit} className="space-y-3">
+          <div className="flex flex-col gap-1.5">
+            <Label className="font-semibold text-sm flex flex-col leading-tight gap-0">
+              <span>Total Roll Selesai (Baru)</span>
+              <span className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-normal">
+                Total kumulatif · harus &gt; {prev}, ≤ {total} · jam mengikuti waktu input
+              </span>
+            </Label>
+            <Input
+              ref={inputRef}
+              type="number"
+              min={prev + 1}
+              max={total}
+              value={val}
+              onChange={(e) => setVal(e.target.value)}
+              className="rounded-none border-border font-mono h-11 text-lg"
+              data-testid="progress-input"
+            />
+            {val && !valid && (
+              <p className="text-xs text-[hsl(var(--warning))] font-mono">Masukkan nilai antara {prev + 1} dan {total}.</p>
+            )}
+            {valid && n >= total && (
+              <p className="text-xs text-[hsl(var(--success))] font-mono flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Update ini akan MENYELESAIKAN produksi.
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" className="rounded-none" onClick={() => setOpen(false)}>Tutup</Button>
+            <Button type="submit" disabled={!valid || busy}
+              className="rounded-none bg-secondary hover:bg-secondary/85 text-secondary-foreground"
+              data-testid="progress-submit">
+              {busy ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Plus className="w-4 h-4 mr-2" />}
+              Catat Update
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

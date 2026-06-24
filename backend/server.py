@@ -536,8 +536,8 @@ async def update_production_progress(prod_id: str, payload: ProductionProgress, 
         f"{prod['color']} {prod['fabric_type']} [{item_code}] ({new_total}/{total})",
         {"production_id": prod_id, "item_code": item_code,
          "delta": update_entry["delta"], "cumulative": new_total})
-    prod.update(set_fields)
-    return clean(prod)
+    fresh = await db.productions.find_one({"id": prod_id}, {"_id": 0})
+    return fresh
 
 
 # =====================================================================
