@@ -11,8 +11,10 @@ const QUICK_LOGINS = [
   { label: "Owner",      email: "owner@textila.id",      password: "Owner@2026" },
   { label: "Production", email: "production@textila.id", password: "Demo@2026" },
   { label: "Warehouse",  email: "warehouse@textila.id",  password: "Demo@2026" },
+  { label: "Purchasing", email: "purchasing@textila.id", password: "Demo@2026" },
   { label: "Sales",      email: "sales@textila.id",      password: "Demo@2026" },
   { label: "Accounting", email: "accounting@textila.id", password: "Demo@2026" },
+  { label: "Supervisor", email: "supervisor@textila.id", password: "Demo@2026" },
 ];
 
 export default function Login() {

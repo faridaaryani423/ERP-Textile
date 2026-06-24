@@ -968,9 +968,22 @@ async def startup():
         {"email": "supervisor@textila.id", "name": "Joko Supervisor","roles": ["production", "warehouse"], "password": "Demo@2026"},
     ]
     for su in sample:
-        if await db.users.find_one({"email": su["email"]}) is None:
+        existing = await db.users.find_one({"email": su["email"]})
+        if existing is None:
             await db.users.insert_one({"id": make_id(), "email": su["email"], "name": su["name"],
                 "roles": su["roles"], "password_hash": hash_password(su["password"]), "created_at": now_iso()})
+        else:
+            # Repair drifted password / role hash so demo creds always work after force-seed
+            if not verify_password(su["password"], existing.get("password_hash", "")):
+                await db.users.update_one(
+                    {"email": su["email"]},
+                    {"$set": {"password_hash": hash_password(su["password"])}},
+                )
+            if existing.get("roles") != su["roles"]:
+                await db.users.update_one(
+                    {"email": su["email"]},
+                    {"$set": {"roles": su["roles"]}},
+                )
 
 
 @app.on_event("shutdown")

@@ -24,6 +24,22 @@ Build a modern, responsive ERP web app mockup for a textile manufacturing & reta
 - **Sales / Penjualan** — create sales orders, view orders ledger.
 - **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
 
+## Iteration 5 (2026-02) — Item Master + Date Filter Everywhere (H-7 default)
+
+- **Item codes are deterministic per fabric+color** (confirmed): `make_item_code()` is a pure function over the FABRIC_CODES + COLOR_CODES dicts, so every Cotton+Ivory White production yields `COT-IVO` — same code across all batches and dates.
+- **New Item Master page** (Warehouse sidebar → "Item Master / Master Barang") makes this explicit: lists all 49 fabric×color codes with a live "In Stock" total per code + a search box that filters by code/fabric/color. Includes a note panel explaining the rule.
+- **Shared `useDateRange` hook + DateRangeFilter component** with default range = **today − 7 days → today (H-7)**. Presets H-7 / H-30 / H-90 and an "All" (clear) button. Applied to 11 lists:
+  - Owner: Live Feed
+  - Production: Completed & Received history
+  - Warehouse: Outbound (sales orders to ship)
+  - Sales: Orders list · Shipment Status · Pending from Clients
+  - Purchasing: PO list · Pending to Suppliers
+  - Accounting: Transactions / Ledger · Receivables · Payables
+- **Bonus fixes** from testing-agent review:
+  - `seed_admin()` now repairs drifted demo-user passwords/roles on force-seed (previously only the owner was repaired).
+  - Login page quick-login chips now include `Purchasing` and `Supervisor` (multi-role demo user).
+- Test report: iteration_5 → **25/25 backend tests pass (18 iter4 + 7 new iter5), 100% frontend pass on all flows, 0 critical bugs**.
+
 ## Iteration 4 (2026-02) — Item Codes · QR/Barcode · Scan-In/Out · Multi-Line PO · Surat Jalan
 
 - **Item codes** auto-generated from fabric + color (e.g. Cotton + Ivory White → `COT-IVO`). Catalog of 7 fabrics × 7 colors = 49 codes. `GET /api/items/catalog` and `GET /api/items/lookup/{code}` for live lookup with current `in_stock` count.
