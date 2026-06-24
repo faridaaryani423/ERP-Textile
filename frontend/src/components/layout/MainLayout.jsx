@@ -34,9 +34,7 @@ export default function MainLayout() {
         <div className="flex items-center justify-center h-[60vh]" data-testid="app-loading">
           <div className="text-center">
             <div className="font-display text-2xl tracking-tighter">LOADING…</div>
-            <div className="font-mono text-[11px] tracking-[0.3em] uppercase text-muted-foreground mt-2">
-              Memuat data
-            </div>
+            <div className="font-mono text-[11px] tracking-[0.3em] uppercase text-muted-foreground mt-2">Memuat data</div>
           </div>
         </div>
       );
@@ -55,17 +53,11 @@ export default function MainLayout() {
 
   return (
     <div className="flex min-h-screen bg-background text-foreground" data-testid="main-layout">
-      <Sidebar
-        activeSection={activeSection}
-        onSelect={setActiveSection}
-        mobileOpen={mobileOpen}
-        onClose={() => setMobileOpen(false)}
-      />
+      <Sidebar activeSection={activeSection} onSelect={setActiveSection}
+        mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} />
       <div className="flex-1 flex flex-col min-w-0">
         <Header onMenuClick={() => setMobileOpen(true)} />
-        <main className="flex-1 p-4 md:p-8" data-testid="main-content">
-          {renderContent()}
-        </main>
+        <main className="flex-1 p-4 md:p-8" data-testid="main-content">{renderContent()}</main>
       </div>
     </div>
   );

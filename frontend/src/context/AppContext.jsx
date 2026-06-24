@@ -17,7 +17,6 @@ export const ROLE_LABEL = Object.fromEntries(ROLES.map((r) => [r.id, r]));
 const THEME_KEY = "erp_theme";
 const ACTIVE_ROLE_KEY = "erp_active_role";
 
-// Preferred default: owner first, then declared order
 function pickDefaultRole(userRoles = []) {
   if (!userRoles.length) return "owner";
   if (userRoles.includes("owner")) return "owner";
@@ -29,7 +28,6 @@ export function AppProvider({ children }) {
   const userRoles = user?.roles || [];
 
   const [activeRole, setActiveRoleState] = useState(() => localStorage.getItem(ACTIVE_ROLE_KEY) || "owner");
-  // Whenever the logged-in user changes, reconcile activeRole with what they actually have
   useEffect(() => {
     if (!user) return;
     const stored = localStorage.getItem(ACTIVE_ROLE_KEY);
@@ -38,7 +36,6 @@ export function AppProvider({ children }) {
     localStorage.setItem(ACTIVE_ROLE_KEY, next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, userRoles.join(",")]);
-
   const setActiveRole = (r) => {
     if (!userRoles.includes(r)) return;
     setActiveRoleState(r);
@@ -51,6 +48,7 @@ export function AppProvider({ children }) {
   const [productions, setProductions] = useState([]);
   const [stock, setStock] = useState([]);
   const [salesOrders, setSalesOrders] = useState([]);
+  const [shipments, setShipments] = useState([]);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [events, setEvents] = useState([]);
@@ -74,19 +72,13 @@ export function AppProvider({ children }) {
   const refetchAll = useCallback(async () => {
     if (!isAuthenticated) return;
     try {
-      const [p, s, so, po, tx, ev, k, rc, pb] = await Promise.all([
-        api.listProductions(),
-        api.listStock(),
-        api.listSalesOrders(),
-        api.listPurchaseOrders(),
-        api.listTransactions(),
-        api.listEvents(30),
-        api.getKpi(),
-        api.getReceivables(),
-        api.getPayables(),
+      const [p, s, so, sh, po, tx, ev, k, rc, pb] = await Promise.all([
+        api.listProductions(), api.listStock(), api.listSalesOrders(),
+        api.listShipments(), api.listPurchaseOrders(), api.listTransactions(),
+        api.listEvents(30), api.getKpi(), api.getReceivables(), api.getPayables(),
       ]);
       setProductions(p); setStock(s);
-      setSalesOrders(so); setPurchaseOrders(po);
+      setSalesOrders(so); setShipments(sh); setPurchaseOrders(po);
       setTransactions(tx); setEvents(ev); setKpi(k);
       setReceivables(rc); setPayables(pb);
     } catch (e) {
@@ -100,7 +92,7 @@ export function AppProvider({ children }) {
       setLoading(true);
       if (!seededRef.current) {
         seededRef.current = true;
-        try { await api.seed(); } catch (_e) { /* already seeded */ }
+        try { await api.seed(); } catch (_e) {}
       }
       await refetchAll();
       setLoading(false);
@@ -113,47 +105,23 @@ export function AppProvider({ children }) {
     return () => clearInterval(t);
   }, [isAuthenticated, refetchAll]);
 
-  const createProduction = async (payload) => {
-    const created = await api.createProduction(payload);
-    await refetchAll();
-    return created;
-  };
-  const completeProduction = async (id) => {
-    await api.completeProduction(id);
-    await refetchAll();
-  };
-  const approveStock = async (id) => {
-    await api.approveStock(id);
-    await refetchAll();
-  };
-  const createSalesOrder = async (payload) => {
-    const created = await api.createSalesOrder(payload);
-    await refetchAll();
-    return created;
-  };
-  const updateSalesPayment = async (id, amount_paid) => {
-    await api.updateSalesPayment(id, amount_paid);
-    await refetchAll();
-  };
-  const createPurchaseOrder = async (payload) => {
-    const created = await api.createPurchaseOrder(payload);
-    await refetchAll();
-    return created;
-  };
-  const updatePurchasePayment = async (id, amount_paid) => {
-    await api.updatePurchasePayment(id, amount_paid);
-    await refetchAll();
-  };
+  const createProduction = async (p) => { const r = await api.createProduction(p); await refetchAll(); return r; };
+  const completeProduction = async (id) => { await api.completeProduction(id); await refetchAll(); };
+  const approveStock = async (id, payload) => { await api.approveStock(id, payload); await refetchAll(); };
+  const createSalesOrder = async (p) => { const r = await api.createSalesOrder(p); await refetchAll(); return r; };
+  const updateSalesPayment = async (id, amt) => { await api.updateSalesPayment(id, amt); await refetchAll(); };
+  const createShipment = async (p) => { const r = await api.createShipment(p); await refetchAll(); return r; };
+  const createPurchaseOrder = async (p) => { const r = await api.createPurchaseOrder(p); await refetchAll(); return r; };
+  const updatePurchasePayment = async (id, amt) => { await api.updatePurchasePayment(id, amt); await refetchAll(); };
 
   const value = {
     role, activeRole, setActiveRole, userRoles,
     theme, setTheme,
-    productions, stock, salesOrders, purchaseOrders,
+    productions, stock, salesOrders, shipments, purchaseOrders,
     transactions, events, kpi, receivables, payables,
-    loading,
-    refetchAll,
+    loading, refetchAll,
     createProduction, completeProduction, approveStock,
-    createSalesOrder, updateSalesPayment,
+    createSalesOrder, updateSalesPayment, createShipment,
     createPurchaseOrder, updatePurchasePayment,
   };
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

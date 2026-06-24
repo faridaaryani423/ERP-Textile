@@ -8,10 +8,10 @@ import {
   Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
 } from "../components/ui/select";
 import { toast } from "sonner";
-import { Factory, CheckCircle2, Loader2 } from "lucide-react";
+import { Factory, CheckCircle2, Loader2, PackageCheck, Clock, QrCode } from "lucide-react";
+import { ItemCodePrintButton } from "../components/ItemCodePrintButton";
+import { FABRICS, COLORS, makeItemCode } from "../lib/itemCode";
 
-const FABRIC_TYPES = ["Cotton", "Polyester", "Rayon", "Linen", "Silk", "Denim", "Wool"];
-const COLORS = ["Ivory White", "Navy Blue", "Emerald Green", "Charcoal", "Burgundy", "Indigo", "Mustard"];
 const LINES = ["Line A", "Line B", "Line C"];
 
 export default function Production({ activeSection }) {
@@ -23,125 +23,93 @@ export default function Production({ activeSection }) {
   const [submitting, setSubmitting] = useState(false);
   const [completingId, setCompletingId] = useState(null);
 
+  const previewCode = makeItemCode(form.fabric_type, form.color);
   const active = productions.filter((p) => p.status === "active");
   const completed = productions.filter((p) => p.status === "completed");
 
   const onSubmit = async (e) => {
     e.preventDefault();
     const q = parseInt(form.quantity_rolls, 10);
-    if (!q || q <= 0) {
-      toast.error("Quantity must be greater than 0");
-      return;
-    }
+    if (!q || q <= 0) { toast.error("Quantity must be greater than 0"); return; }
     setSubmitting(true);
     try {
       await createProduction({ ...form, quantity_rolls: q });
-      toast.success(`Production started: ${q} rolls of ${form.color} ${form.fabric_type}`);
+      toast.success(`Production started: ${q} rolls of ${form.color} ${form.fabric_type} [${previewCode}]`);
       setForm((f) => ({ ...f, quantity_rolls: "" }));
-    } catch (err) {
+    } catch (_e) {
       toast.error("Failed to create production");
-    } finally {
-      setSubmitting(false);
-    }
+    } finally { setSubmitting(false); }
   };
 
   const onComplete = async (id) => {
     setCompletingId(id);
     try {
       await completeProduction(id);
-      toast.success("Marked complete — sent to Warehouse for approval");
-    } catch (e) {
-      toast.error("Failed to mark complete");
-    } finally {
-      setCompletingId(null);
-    }
+      toast.success("Marked complete — awaiting warehouse scan-in");
+    } catch (_e) { toast.error("Failed to mark complete"); }
+    finally { setCompletingId(null); }
   };
 
   return (
     <div data-testid="production-page">
       <div className="mb-8">
-        <h1 className="font-display text-4xl sm:text-5xl font-black tracking-tighter leading-none">
-          PRODUCTION FLOOR
-        </h1>
+        <h1 className="font-display text-4xl sm:text-5xl font-black tracking-tighter leading-none">PRODUCTION FLOOR</h1>
         <div className="font-mono text-[11px] tracking-[0.3em] uppercase text-muted-foreground mt-2">
-          Lantai Produksi · Real-time Production Control
+          Lantai Produksi · Item-Code Generator · Print QR/Barcode
         </div>
       </div>
 
-      {(activeSection === "input-production" || !activeSection) && (
+      {activeSection === "input-production" && (
         <Card className="rounded-none border-border mb-8" data-testid="production-form-card">
           <div className="px-6 py-4 border-b border-border flex items-center gap-3">
             <Factory className="w-4 h-4 text-primary" />
             <div>
               <div className="font-display font-bold tracking-tight">Input New Production</div>
-              <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-                Input Produksi Baru
-              </div>
+              <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">Input Produksi Baru</div>
             </div>
           </div>
-          <form onSubmit={onSubmit} className="p-6 grid grid-cols-1 md:grid-cols-4 gap-4" data-testid="production-form">
-            <FormField label="Fabric Type" sub="Jenis Kain">
+          <form onSubmit={onSubmit} className="p-6 grid grid-cols-1 md:grid-cols-5 gap-4" data-testid="production-form">
+            <Field label="Fabric Type" sub="Jenis Kain">
               <Select value={form.fabric_type} onValueChange={(v) => setForm({ ...form, fabric_type: v })}>
-                <SelectTrigger className="rounded-none border-border" data-testid="select-fabric-type">
-                  <SelectValue />
-                </SelectTrigger>
+                <SelectTrigger className="rounded-none border-border" data-testid="select-fabric-type"><SelectValue /></SelectTrigger>
                 <SelectContent className="rounded-none">
-                  {FABRIC_TYPES.map((f) => (
-                    <SelectItem key={f} value={f} className="rounded-none">{f}</SelectItem>
-                  ))}
+                  {FABRICS.map((f) => <SelectItem key={f} value={f} className="rounded-none">{f}</SelectItem>)}
                 </SelectContent>
               </Select>
-            </FormField>
-
-            <FormField label="Color" sub="Warna">
+            </Field>
+            <Field label="Color" sub="Warna">
               <Select value={form.color} onValueChange={(v) => setForm({ ...form, color: v })}>
-                <SelectTrigger className="rounded-none border-border" data-testid="select-color">
-                  <SelectValue />
-                </SelectTrigger>
+                <SelectTrigger className="rounded-none border-border" data-testid="select-color"><SelectValue /></SelectTrigger>
                 <SelectContent className="rounded-none">
-                  {COLORS.map((c) => (
-                    <SelectItem key={c} value={c} className="rounded-none">{c}</SelectItem>
-                  ))}
+                  {COLORS.map((c) => <SelectItem key={c} value={c} className="rounded-none">{c}</SelectItem>)}
                 </SelectContent>
               </Select>
-            </FormField>
-
-            <FormField label="Quantity (Rolls)" sub="Jumlah Gulungan">
-              <Input
-                type="number"
-                min="1"
-                placeholder="e.g. 50"
+            </Field>
+            <Field label="Quantity (Rolls)" sub="Jumlah Gulungan">
+              <Input type="number" min="1" placeholder="e.g. 50"
                 value={form.quantity_rolls}
                 onChange={(e) => setForm({ ...form, quantity_rolls: e.target.value })}
-                className="rounded-none border-border font-mono"
-                data-testid="input-quantity"
-                required
-              />
-            </FormField>
-
-            <FormField label="Production Line" sub="Lini Produksi">
+                className="rounded-none border-border font-mono" data-testid="input-quantity" required />
+            </Field>
+            <Field label="Production Line" sub="Lini Produksi">
               <Select value={form.operator} onValueChange={(v) => setForm({ ...form, operator: v })}>
-                <SelectTrigger className="rounded-none border-border" data-testid="select-line">
-                  <SelectValue />
-                </SelectTrigger>
+                <SelectTrigger className="rounded-none border-border" data-testid="select-line"><SelectValue /></SelectTrigger>
                 <SelectContent className="rounded-none">
-                  {LINES.map((l) => (
-                    <SelectItem key={l} value={l} className="rounded-none">{l}</SelectItem>
-                  ))}
+                  {LINES.map((l) => <SelectItem key={l} value={l} className="rounded-none">{l}</SelectItem>)}
                 </SelectContent>
               </Select>
-            </FormField>
-
-            <div className="md:col-span-4 flex justify-end">
-              <Button
-                type="submit"
-                disabled={submitting}
+            </Field>
+            <Field label="Item Code" sub="Kode Barang (auto)">
+              <div className="h-10 px-3 flex items-center border border-border bg-accent/40 font-mono text-base font-bold tracking-wider" data-testid="preview-item-code">
+                <QrCode className="w-4 h-4 mr-2 opacity-60" /> {previewCode}
+              </div>
+            </Field>
+            <div className="md:col-span-5 flex justify-end">
+              <Button type="submit" disabled={submitting}
                 className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground px-8 h-11 font-semibold"
-                data-testid="btn-start-production"
-              >
+                data-testid="btn-start-production">
                 {submitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 Start Production
-                <span className="ml-2 text-[10px] tracking-[0.2em] uppercase opacity-70">Mulai Produksi</span>
               </Button>
             </div>
           </form>
@@ -149,65 +117,114 @@ export default function Production({ activeSection }) {
       )}
 
       {/* Active Production Table */}
-      <Card className="rounded-none border-border" data-testid="active-production-card">
-        <div className="px-6 py-4 border-b border-border flex items-center justify-between flex-wrap gap-2">
-          <div>
-            <div className="font-display font-bold tracking-tight">Active Production</div>
+      {(activeSection === "input-production" || activeSection === "active-production") && (
+        <Card className="rounded-none border-border mb-8" data-testid="active-production-card">
+          <div className="px-6 py-4 border-b border-border flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <div className="font-display font-bold tracking-tight">Active Production</div>
+              <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">Produksi Aktif · {active.length} running</div>
+            </div>
+            <span className="font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
+              Tap "Print QR/Barcode" to label rolls before warehouse hand-off
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm" data-testid="active-production-table">
+              <thead>
+                <tr className="border-b border-border bg-accent/30">
+                  <Th>Code</Th><Th>Fabric</Th><Th>Color</Th><Th>Rolls</Th><Th>Line</Th><Th>Started</Th><Th className="text-right">Action</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {active.length === 0 && (
+                  <tr><td colSpan={7} className="px-6 py-10 text-center text-muted-foreground">No active production.</td></tr>
+                )}
+                {active.map((p) => (
+                  <tr key={p.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`production-row-${p.id}`}>
+                    <Td mono className="font-bold tracking-wider">{p.item_code}</Td>
+                    <Td>{p.fabric_type}</Td><Td>{p.color}</Td>
+                    <Td mono className="text-base font-semibold">{p.quantity_rolls}</Td>
+                    <Td mono>{p.operator}</Td>
+                    <Td mono className="text-xs text-muted-foreground">{new Date(p.created_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}</Td>
+                    <Td className="text-right">
+                      <div className="flex items-center justify-end gap-2">
+                        <ItemCodePrintButton {...p} testid={`btn-print-${p.id}`} />
+                        <Button size="sm" onClick={() => onComplete(p.id)} disabled={completingId === p.id}
+                          className="rounded-none bg-[hsl(var(--success))] hover:bg-[hsl(var(--success))]/85 text-white h-9"
+                          data-testid={`btn-complete-${p.id}`}>
+                          {completingId === p.id
+                            ? <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" />
+                            : <CheckCircle2 className="w-3.5 h-3.5 mr-2" />}
+                          Mark as Complete
+                        </Button>
+                      </div>
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
+      {/* Completed + Received-by-warehouse history */}
+      {activeSection === "production-history" && (
+        <Card className="rounded-none border-border" data-testid="production-history-card">
+          <div className="px-6 py-4 border-b border-border">
+            <div className="font-display font-bold tracking-tight">Completed Production · Warehouse Reception Status</div>
             <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-              Produksi Aktif · {active.length} running
+              Status Penerimaan Gudang · {completed.length} entries
             </div>
           </div>
-          <span className="font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-            {completed.length} completed today
-          </span>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm" data-testid="active-production-table">
-            <thead>
-              <tr className="border-b border-border bg-accent/30">
-                <Th>Fabric</Th><Th>Color</Th><Th>Rolls</Th><Th>Line</Th><Th>Started</Th><Th className="text-right">Action</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {active.length === 0 && (
-                <tr><td colSpan={6} className="px-6 py-10 text-center text-muted-foreground">
-                  No active production. Start a new run above.
-                </td></tr>
-              )}
-              {active.map((p) => (
-                <tr key={p.id} className="border-b border-border last:border-0 hover:bg-accent/40 transition-colors" data-testid={`production-row-${p.id}`}>
-                  <Td>{p.fabric_type}</Td>
-                  <Td>{p.color}</Td>
-                  <Td mono className="text-base font-semibold">{p.quantity_rolls}</Td>
-                  <Td mono>{p.operator}</Td>
-                  <Td mono className="text-xs text-muted-foreground">{new Date(p.created_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}</Td>
-                  <Td className="text-right">
-                    <Button
-                      size="sm"
-                      onClick={() => onComplete(p.id)}
-                      disabled={completingId === p.id}
-                      className="rounded-none bg-[hsl(var(--success))] hover:bg-[hsl(var(--success))]/85 text-white h-9"
-                      data-testid={`btn-complete-${p.id}`}
-                    >
-                      {completingId === p.id ? (
-                        <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5 mr-2" />
-                      )}
-                      Mark as Complete
-                    </Button>
-                  </Td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm" data-testid="production-history-table">
+              <thead>
+                <tr className="border-b border-border bg-accent/30">
+                  <Th>Code</Th><Th>Item</Th><Th>Produced</Th><Th>Received</Th><Th>Status</Th><Th>Received At</Th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+              </thead>
+              <tbody>
+                {completed.length === 0 && (
+                  <tr><td colSpan={6} className="px-6 py-10 text-center text-muted-foreground">No completed runs yet.</td></tr>
+                )}
+                {completed.map((p) => (
+                  <tr key={p.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`history-row-${p.id}`}>
+                    <Td mono className="font-bold">{p.item_code}</Td>
+                    <Td>{p.color} {p.fabric_type}</Td>
+                    <Td mono className="font-semibold">{p.quantity_rolls}</Td>
+                    <Td mono className={p.received_qty != null ? (p.received_qty < p.quantity_rolls ? "text-[hsl(var(--warning))] font-semibold" : "text-[hsl(var(--success))] font-semibold") : "text-muted-foreground"}>
+                      {p.received_qty != null ? p.received_qty : "—"}
+                    </Td>
+                    <Td>
+                      {p.received_status === "received" && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[hsl(var(--success))] text-[hsl(var(--success))] font-mono text-[10px] tracking-[0.18em] uppercase">
+                          <PackageCheck className="w-3 h-3" /> Received
+                        </span>
+                      )}
+                      {p.received_status === "awaiting_warehouse" && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[hsl(var(--warning))] text-[hsl(var(--warning))] font-mono text-[10px] tracking-[0.18em] uppercase">
+                          <Clock className="w-3 h-3" /> Awaiting Scan
+                        </span>
+                      )}
+                      {!p.received_status && (
+                        <span className="font-mono text-[10px] tracking-[0.18em] uppercase text-muted-foreground">—</span>
+                      )}
+                    </Td>
+                    <Td mono className="text-xs text-muted-foreground">
+                      {p.received_at ? new Date(p.received_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }) : "—"}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }
 
-function FormField({ label, sub, children }) {
+function Field({ label, sub, children }) {
   return (
     <div className="flex flex-col gap-1.5">
       <Label className="font-semibold text-sm flex flex-col leading-tight gap-0">
