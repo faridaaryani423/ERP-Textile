@@ -330,7 +330,7 @@ function ProgressDialog({ open, setOpen, item, onSubmit }) {
   }));
 
   const n = parseInt(val, 10);
-  const valid = n && n >= 1 && n <= remaining;
+  const valid = Number.isFinite(n) && n >= 1 && n <= remaining;
   const newTotal = prev + (n || 0);
 
   const submit = async (e) => {
