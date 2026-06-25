@@ -1077,6 +1077,14 @@ async def startup():
         await db.users.update_one({"_id": u["_id"]},
             {"$set": {"roles": [u.get("role", "owner")]}, "$unset": {"role": ""}})
 
+    # Rebrand migration: textila.id -> twintextil.co.id (keep password/roles, avoid dupes)
+    async for u in db.users.find({"email": {"$regex": "@textila\\.id$"}}, {"_id": 1, "email": 1}):
+        new_email = u["email"].replace("@textila.id", "@twintextil.co.id")
+        if await db.users.find_one({"email": new_email}):
+            await db.users.delete_one({"_id": u["_id"]})
+        else:
+            await db.users.update_one({"_id": u["_id"]}, {"$set": {"email": new_email}})
+
     # Backfill item_code on legacy productions/stock
     async for p in db.productions.find({"item_code": {"$exists": False}}, {"_id": 1, "fabric_type": 1, "color": 1}):
         code = make_item_code(p.get("fabric_type", "Cotton"), p.get("color", "Ivory White"))
@@ -1085,7 +1093,7 @@ async def startup():
         code = make_item_code(s.get("fabric_type", "Cotton"), s.get("color", "Ivory White"))
         await db.stock.update_one({"_id": s["_id"]}, {"$set": {"item_code": code}})
 
-    admin_email = os.environ.get("ADMIN_EMAIL", "owner@textila.id").lower().strip()
+    admin_email = os.environ.get("ADMIN_EMAIL", "owner@twintextil.co.id").lower().strip()
     admin_password = os.environ.get("ADMIN_PASSWORD", "Owner@2026")
     admin_name = os.environ.get("ADMIN_NAME", "Andini Pratama")
 
@@ -1099,12 +1107,12 @@ async def startup():
                 {"$set": {"password_hash": hash_password(admin_password)}})
 
     sample = [
-        {"email": "production@textila.id", "name": "Budi Santoso",   "roles": ["production"],              "password": "Demo@2026"},
-        {"email": "warehouse@textila.id",  "name": "Siti Rahma",     "roles": ["warehouse"],               "password": "Demo@2026"},
-        {"email": "purchasing@textila.id", "name": "Dewi Lestari",   "roles": ["purchasing"],              "password": "Demo@2026"},
-        {"email": "sales@textila.id",      "name": "Rizky Wijaya",   "roles": ["sales"],                   "password": "Demo@2026"},
-        {"email": "accounting@textila.id", "name": "Putri Indah",    "roles": ["accounting"],              "password": "Demo@2026"},
-        {"email": "supervisor@textila.id", "name": "Joko Supervisor","roles": ["production", "warehouse"], "password": "Demo@2026"},
+        {"email": "production@twintextil.co.id", "name": "Budi Santoso",   "roles": ["production"],              "password": "Demo@2026"},
+        {"email": "warehouse@twintextil.co.id",  "name": "Siti Rahma",     "roles": ["warehouse"],               "password": "Demo@2026"},
+        {"email": "purchasing@twintextil.co.id", "name": "Dewi Lestari",   "roles": ["purchasing"],              "password": "Demo@2026"},
+        {"email": "sales@twintextil.co.id",      "name": "Rizky Wijaya",   "roles": ["sales"],                   "password": "Demo@2026"},
+        {"email": "accounting@twintextil.co.id", "name": "Putri Indah",    "roles": ["accounting"],              "password": "Demo@2026"},
+        {"email": "supervisor@twintextil.co.id", "name": "Joko Supervisor","roles": ["production", "warehouse"], "password": "Demo@2026"},
     ]
     for su in sample:
         existing = await db.users.find_one({"email": su["email"]})

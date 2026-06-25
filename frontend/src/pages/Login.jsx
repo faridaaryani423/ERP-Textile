@@ -8,13 +8,13 @@ import { Label } from "../components/ui/label";
 import { Loader2, Eye, EyeOff, LogIn } from "lucide-react";
 
 const QUICK_LOGINS = [
-  { label: "Owner",      email: "owner@textila.id",      password: "Owner@2026" },
-  { label: "Production", email: "production@textila.id", password: "Demo@2026" },
-  { label: "Warehouse",  email: "warehouse@textila.id",  password: "Demo@2026" },
-  { label: "Purchasing", email: "purchasing@textila.id", password: "Demo@2026" },
-  { label: "Sales",      email: "sales@textila.id",      password: "Demo@2026" },
-  { label: "Accounting", email: "accounting@textila.id", password: "Demo@2026" },
-  { label: "Supervisor", email: "supervisor@textila.id", password: "Demo@2026" },
+  { label: "Owner",      email: "owner@twintextil.co.id",      password: "Owner@2026" },
+  { label: "Production", email: "production@twintextil.co.id", password: "Demo@2026" },
+  { label: "Warehouse",  email: "warehouse@twintextil.co.id",  password: "Demo@2026" },
+  { label: "Purchasing", email: "purchasing@twintextil.co.id", password: "Demo@2026" },
+  { label: "Sales",      email: "sales@twintextil.co.id",      password: "Demo@2026" },
+  { label: "Accounting", email: "accounting@twintextil.co.id", password: "Demo@2026" },
+  { label: "Supervisor", email: "supervisor@twintextil.co.id", password: "Demo@2026" },
 ];
 
 export default function Login() {
@@ -53,7 +53,7 @@ export default function Login() {
               T
             </div>
             <div>
-              <div className="font-display font-black text-xl tracking-tighter leading-none">TEXTILA</div>
+              <div className="font-display font-black text-xl tracking-tighter leading-none">TWIN TEXTIL</div>
               <div className="text-[9px] tracking-[0.3em] uppercase text-muted-foreground mt-1">
                 ERP · v1.0
               </div>
@@ -83,7 +83,7 @@ export default function Login() {
           </ul>
         </div>
         <div className="font-mono text-[10px] tracking-[0.25em] uppercase text-muted-foreground">
-          PT TEXTILA INDONESIA · BUILD 2026.02
+          CV TWIN TEXTIL · BUILD 2026.02
         </div>
       </div>
 
@@ -112,7 +112,7 @@ export default function Login() {
                 type="email"
                 autoComplete="email"
                 required
-                placeholder="owner@textila.id"
+                placeholder="owner@twintextil.co.id"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="rounded-none border-border h-11"

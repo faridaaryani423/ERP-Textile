@@ -30,7 +30,7 @@ function printLabel({ item_code, fabric_type, color, quantity_rolls, qrSvg, barc
     </style></head><body>
     <div class="wrap">
       <div class="row">
-        <h1>TEXTILA</h1>
+        <h1>TWIN TEXTIL</h1>
         <div class="meta">Lot ${new Date().toLocaleDateString("en-GB")}</div>
       </div>
       <div class="code">${item_code}</div>
@@ -39,7 +39,7 @@ function printLabel({ item_code, fabric_type, color, quantity_rolls, qrSvg, barc
       ${quantity_rolls ? `<div class="kv"><b>Qty:</b> ${quantity_rolls} rolls</div>` : ""}
       <div class="qr">${qrSvg}</div>
       <div class="bc">${barcodeSvg}</div>
-      <div class="meta" style="text-align:center;">PT TEXTILA INDONESIA</div>
+      <div class="meta" style="text-align:center;">CV TWIN TEXTIL</div>
     </div>
     <button class="noprint" onclick="window.print()" style="margin:10mm auto; display:block; padding:10px 20px; font-weight:700;">Print</button>
     <script>setTimeout(() => window.print(), 400);</script>
@@ -86,7 +86,7 @@ export function ItemCodePrintButton({ item_code, fabric_type, color, quantity_ro
           data-testid="label-preview"
         >
           <div className="flex items-center justify-between mb-3">
-            <div className="font-display font-black text-xl tracking-tighter">TEXTILA</div>
+            <div className="font-display font-black text-xl tracking-tighter">TWIN TEXTIL</div>
             <div className="text-[9px] tracking-[0.25em] uppercase text-neutral-500">
               Lot {new Date().toLocaleDateString("en-GB")}
             </div>

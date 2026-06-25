@@ -676,8 +676,8 @@ function printSuratJalan(shipment, order) {
     </style></head><body>
     <div class="header">
       <div>
-        <div class="brand">TEXTILA</div>
-        <div class="sub">PT TEXTILA INDONESIA</div>
+        <div class="brand">TWIN TEXTIL</div>
+        <div class="sub">CV TWIN TEXTIL</div>
       </div>
       <div class="meta">${new Date().toLocaleString("en-GB")}<br/>${shipment.surat_jalan_no}</div>
     </div>

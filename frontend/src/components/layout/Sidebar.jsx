@@ -55,7 +55,7 @@ export function Sidebar({ activeSection, onSelect, mobileOpen, onClose }) {
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 bg-primary text-primary-foreground flex items-center justify-center font-display font-black text-lg">T</div>
           <div>
-            <div className="font-display font-black text-lg tracking-tighter leading-none">TEXTILA</div>
+            <div className="font-display font-black text-lg tracking-tighter leading-none">TWIN TEXTIL</div>
             <div className="text-[9px] tracking-[0.25em] uppercase text-muted-foreground mt-1">ERP · v1.0</div>
           </div>
         </div>
@@ -91,7 +91,7 @@ export function Sidebar({ activeSection, onSelect, mobileOpen, onClose }) {
       </div>
       <div className="border-t border-border px-5 py-4">
         <div className="text-[9px] tracking-[0.25em] uppercase text-muted-foreground font-mono">Build · 2026.02</div>
-        <div className="text-xs mt-1 font-mono text-muted-foreground">PT TEXTILA INDONESIA</div>
+        <div className="text-xs mt-1 font-mono text-muted-foreground">CV TWIN TEXTIL</div>
       </div>
     </nav>
   );
