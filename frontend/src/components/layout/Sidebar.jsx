@@ -1,5 +1,6 @@
 import React from "react";
 import { useApp } from "../../context/AppContext";
+import twinLogo from "../../assets/twin-logo.png";
 import {
   LayoutDashboard, Factory, Warehouse as WarehouseIcon, ShoppingCart,
   Receipt, Activity, Boxes, FileText, ClipboardList, BookOpenCheck, TrendingUp, Users,
@@ -53,7 +54,7 @@ export function Sidebar({ activeSection, onSelect, mobileOpen, onClose }) {
     <nav className="flex flex-col h-full" data-testid="sidebar-nav">
       <div className="px-6 py-6 border-b border-border">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 bg-primary text-primary-foreground flex items-center justify-center font-display font-black text-lg">T</div>
+          <img src={twinLogo} alt="Twin Textil" className="w-9 h-9 object-contain" data-testid="sidebar-logo" />
           <div>
             <div className="font-display font-black text-lg tracking-tighter leading-none">TWIN TEXTIL</div>
             <div className="text-[9px] tracking-[0.25em] uppercase text-muted-foreground mt-1">ERP · v1.0</div>
