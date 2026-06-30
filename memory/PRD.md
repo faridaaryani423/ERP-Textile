@@ -24,6 +24,16 @@ Build a modern, responsive ERP web app mockup for a textile manufacturing & reta
 - **Sales / Penjualan** — create sales orders, view orders ledger.
 - **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
 
+## Iteration 10 (2026-06) — Per-Roll Weights (kg) + QR per Roll + Roll-based Warehouse
+
+- **Per-roll model**: new `rolls` collection. Each roll = unique QR `FABRIC-COLOR-YYYYMMDDHHMM-NN` (e.g. `COT-NVY-202606251030-03`), weight_kg (2 dp), roll_number, status `produced→in_stock→shipped`, produced_at / received_at / shipped_at.
+- **Production**: `PATCH /productions/{id}/progress` now takes `{weights:[float]}` — one weight per NEW roll; creates that many roll docs. ProgressDialog renders N weight inputs + optional "Isi semua (kg)" bulk-fill; count clamped to remaining; history shows batch Kg. "Mark as Complete" opens the same dialog pre-filled with remaining.
+- **Warehouse Inbound**: scan each roll QR one-by-one (`POST /warehouse/scan-in {roll_code}`) → records received_at. Pending grouped by item code (count + total kg).
+- **Warehouse In-Stock**: `GET /warehouse/stock` grouped by item code (roll_count + total_kg); "Lihat Roll" detail dialog shows each roll's own QR + weight + warehouse-entry time; per-roll QR print label.
+- **Outbound / Surat Jalan**: stays qty-based but `create_shipment` auto-allocates in-stock rolls FIFO (oldest received first), stores per-roll weights; Surat Jalan prints item lines with per-roll sub-rows (roll_code + kg) + TOTAL rolls & kg.
+- **Branding**: rebranded TEXTILA → TWIN TEXTIL / CV TWIN TEXTIL; emails `@textila.id` → `@twintextil.co.id` (existing users auto-migrated on startup); sidebar logo = infinity-roll icon (`src/assets/twin-logo.png`).
+- Seed reset to per-roll data. Test report: iteration_10 → **19/19 backend pytest + frontend e2e all green**.
+
 ## Iteration 7 (2026-06) — Partial Production + Warehouse Receive Cap + Custom Scan + Progress Dialog
 
 - **Partial Production Updates**: new `PATCH /api/productions/{id}/progress` accepts an absolute cumulative `rolls_completed` (must be > current, ≤ total). Appends `{at, from, to, delta}` to `updates[]`, sets status `partial_complete`; reaching total flips to `completed`. Response now re-fetches the doc so `updates[]` is echoed back.

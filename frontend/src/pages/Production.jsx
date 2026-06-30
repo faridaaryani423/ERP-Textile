@@ -306,8 +306,12 @@ function ProgressDialog({ open, setOpen, item, onSubmit }) {
   if (!item) return null;
 
   const onCountChange = (v) => {
+    let c = parseInt(v, 10);
+    if (Number.isFinite(c)) {
+      c = Math.max(0, Math.min(c, remaining));
+      v = String(c);
+    }
     setCount(v);
-    const c = parseInt(v, 10);
     if (Number.isFinite(c) && c >= 0) {
       setWeights((w) => {
         const next = w.slice(0, c);
