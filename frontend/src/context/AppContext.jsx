@@ -47,6 +47,7 @@ export function AppProvider({ children }) {
 
   const [productions, setProductions] = useState([]);
   const [stock, setStock] = useState([]);
+  const [inbound, setInbound] = useState([]);
   const [salesOrders, setSalesOrders] = useState([]);
   const [shipments, setShipments] = useState([]);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
@@ -72,12 +73,12 @@ export function AppProvider({ children }) {
   const refetchAll = useCallback(async () => {
     if (!isAuthenticated) return;
     try {
-      const [p, s, so, sh, po, tx, ev, k, rc, pb] = await Promise.all([
-        api.listProductions(), api.listStock(), api.listSalesOrders(),
+      const [p, s, ib, so, sh, po, tx, ev, k, rc, pb] = await Promise.all([
+        api.listProductions(), api.listStock(), api.listInbound(), api.listSalesOrders(),
         api.listShipments(), api.listPurchaseOrders(), api.listTransactions(),
         api.listEvents(30), api.getKpi(), api.getReceivables(), api.getPayables(),
       ]);
-      setProductions(p); setStock(s);
+      setProductions(p); setStock(s); setInbound(ib);
       setSalesOrders(so); setShipments(sh); setPurchaseOrders(po);
       setTransactions(tx); setEvents(ev); setKpi(k);
       setReceivables(rc); setPayables(pb);
@@ -107,8 +108,8 @@ export function AppProvider({ children }) {
 
   const createProduction = async (p) => { const r = await api.createProduction(p); await refetchAll(); return r; };
   const completeProduction = async (id) => { await api.completeProduction(id); await refetchAll(); };
-  const updateProductionProgress = async (id, rolls_completed) => { await api.updateProductionProgress(id, rolls_completed); await refetchAll(); };
-  const approveStock = async (id, payload) => { await api.approveStock(id, payload); await refetchAll(); };
+  const updateProductionProgress = async (id, weights) => { const r = await api.updateProductionProgress(id, weights); await refetchAll(); return r; };
+  const scanInRoll = async (roll_code) => { const r = await api.scanInRoll(roll_code); await refetchAll(); return r; };
   const createSalesOrder = async (p) => { const r = await api.createSalesOrder(p); await refetchAll(); return r; };
   const updateSalesPayment = async (id, amt) => { await api.updateSalesPayment(id, amt); await refetchAll(); };
   const createShipment = async (p) => { const r = await api.createShipment(p); await refetchAll(); return r; };
@@ -118,10 +119,10 @@ export function AppProvider({ children }) {
   const value = {
     role, activeRole, setActiveRole, userRoles,
     theme, setTheme,
-    productions, stock, salesOrders, shipments, purchaseOrders,
+    productions, stock, inbound, salesOrders, shipments, purchaseOrders,
     transactions, events, kpi, receivables, payables,
     loading, refetchAll,
-    createProduction, completeProduction, updateProductionProgress, approveStock,
+    createProduction, completeProduction, updateProductionProgress, scanInRoll,
     createSalesOrder, updateSalesPayment, createShipment,
     createPurchaseOrder, updatePurchasePayment,
   };

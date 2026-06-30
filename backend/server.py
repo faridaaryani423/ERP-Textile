@@ -71,6 +71,12 @@ def decode_item_code(code: str) -> Optional[dict]:
     return {"item_code": code.upper(), "fabric_type": f, "color": c}
 
 
+def make_roll_code(item_code: str, produced_at: datetime, roll_number: int) -> str:
+    """Per-roll QR code: FABRIC-COLOR-YYYYMMDDHHMM-NN (e.g. COT-NVY-202606251030-03)."""
+    ts = produced_at.strftime("%Y%m%d%H%M")
+    return f"{item_code}-{ts}-{roll_number:02d}"
+
+
 # =====================================================================
 # Helpers
 # =====================================================================
@@ -187,8 +193,17 @@ class StockApprove(BaseModel):
     received_qty: int = Field(gt=0)
 
 
+class RollWeight(BaseModel):
+    weight_kg: float = Field(gt=0)
+
+
 class ProductionProgress(BaseModel):
-    rolls_completed: int = Field(gt=0)  # absolute cumulative count of rolls done so far
+    # One weight (kg) per NEW roll completed in this update. Count = delta.
+    weights: List[float] = Field(min_length=1)
+
+
+class ScanInPayload(BaseModel):
+    roll_code: str
 
 class SalesOrderLine(BaseModel):
     item_code: Optional[str] = None
@@ -409,19 +424,26 @@ async def item_types(_u: dict = Depends(get_current_user)):
 # Productions
 # =====================================================================
 async def attach_received(prod: dict) -> dict:
-    """Attach received-by-warehouse info to a production doc."""
-    if not prod: return prod
-    stk = await db.stock.find_one({"production_id": prod["id"]}, {"_id": 0})
-    if stk and stk.get("status") == "in_stock":
-        prod["received_qty"] = int(stk.get("received_qty") or stk.get("quantity_rolls") or 0)
-        prod["received_at"] = stk.get("approved_at")
+    """Attach roll-level reception info to a production doc."""
+    if not prod:
+        return prod
+    rolls = await db.rolls.find({"production_id": prod["id"]}, {"_id": 0}).to_list(2000)
+    received = [r for r in rolls if r.get("status") in ("in_stock", "shipped")]
+    prod["roll_count"] = len(rolls)
+    prod["received_count"] = len(received)
+    prod["total_kg"] = round(sum(float(r.get("weight_kg", 0)) for r in rolls), 2)
+    prod["received_kg"] = round(sum(float(r.get("weight_kg", 0)) for r in received), 2)
+    completed = int(prod.get("completed_rolls", 0))
+    if prod.get("status") == "completed" and len(received) >= len(rolls) and len(rolls) > 0:
         prod["received_status"] = "received"
-    elif stk and stk.get("status") == "pending":
-        prod["received_qty"] = None
+    elif len(received) > 0:
+        prod["received_status"] = "partial"
+    elif completed > 0:
         prod["received_status"] = "awaiting_warehouse"
     else:
-        prod["received_qty"] = None
         prod["received_status"] = None
+    last = received and max(received, key=lambda r: r.get("received_at") or "")
+    prod["received_at"] = last.get("received_at") if last else None
     return prod
 
 
@@ -445,10 +467,12 @@ async def create_production(payload: ProductionCreate, _u: dict = Depends(requir
         "fabric_type": payload.fabric_type,
         "color": payload.color,
         "quantity_rolls": int(payload.quantity_rolls),
+        "completed_rolls": 0,
         "operator": payload.operator or "Line A",
         "status": "active",
         "created_at": now_iso(),
         "completed_at": None,
+        "updates": [],
     }
     await db.productions.insert_one(item.copy())
     await add_event("production_started",
@@ -459,139 +483,134 @@ async def create_production(payload: ProductionCreate, _u: dict = Depends(requir
 
 @api_router.patch("/productions/{prod_id}/complete")
 async def complete_production(prod_id: str, _u: dict = Depends(require_roles("production"))):
+    """Legacy guard: completion now happens via /progress with per-roll weights."""
     prod = await db.productions.find_one({"id": prod_id}, {"_id": 0})
     if not prod: raise HTTPException(404, "Production not found")
-    if prod["status"] == "completed": return prod
-    completed_at = now_iso()
-    item_code = prod.get("item_code") or make_item_code(prod["fabric_type"], prod["color"])
-    total_qty = int(prod["quantity_rolls"])
+    if prod.get("status") == "completed": return prod
+    if int(prod.get("completed_rolls", 0)) < int(prod["quantity_rolls"]):
+        raise HTTPException(400, "Use the progress endpoint with per-roll weights to complete production")
     await db.productions.update_one({"id": prod_id},
-        {"$set": {"status": "completed", "completed_at": completed_at,
-                  "item_code": item_code, "completed_rolls": total_qty,
-                  "last_progress_at": completed_at}})
-    # Create or update single stock entry tied to this production
-    existing = await db.stock.find_one({"production_id": prod_id}, {"_id": 0})
-    if existing:
-        await db.stock.update_one({"id": existing["id"]},
-            {"$set": {"quantity_rolls": total_qty, "production_done": True,
-                      "item_code": item_code}})
-    else:
-        await db.stock.insert_one({
-            "id": make_id(), "production_id": prod_id, "item_code": item_code,
-            "fabric_type": prod["fabric_type"], "color": prod["color"],
-            "quantity_rolls": total_qty, "received_qty": 0,
-            "status": "pending", "production_done": True,
-            "created_at": completed_at, "approved_at": None,
-        })
-    await add_event("production_completed",
-        f"Production completed {total_qty} rolls of {prod['color']} {prod['fabric_type']} [{item_code}]",
-        {"production_id": prod_id, "item_code": item_code})
-    prod["status"] = "completed"; prod["completed_at"] = completed_at
-    prod["item_code"] = item_code; prod["completed_rolls"] = total_qty
+        {"$set": {"status": "completed", "completed_at": now_iso()}})
+    prod["status"] = "completed"
     return clean(prod)
 
 
 @api_router.patch("/productions/{prod_id}/progress")
 async def update_production_progress(prod_id: str, payload: ProductionProgress, _u: dict = Depends(require_roles("production"))):
-    """Update partial progress on a production batch. rolls_completed is the
-    new ABSOLUTE cumulative completed count (must be > prev and <= total)."""
+    """Record NEW completed rolls (one weight per roll). Creates individual roll
+    docs with unique QR codes; production status becomes partial_complete or completed."""
     prod = await db.productions.find_one({"id": prod_id}, {"_id": 0})
     if not prod: raise HTTPException(404, "Production not found")
     if prod.get("status") == "completed":
         raise HTTPException(400, "Production already complete; no further updates allowed")
     total = int(prod["quantity_rolls"])
-    new_total = int(payload.rolls_completed)
     prev = int(prod.get("completed_rolls", 0))
-    if new_total <= prev:
-        raise HTTPException(400, f"rolls_completed must be greater than current {prev}")
+    weights = [round(float(w), 2) for w in payload.weights]
+    if any(w <= 0 for w in weights):
+        raise HTTPException(400, "Each roll weight must be greater than 0")
+    delta = len(weights)
+    new_total = prev + delta
     if new_total > total:
-        raise HTTPException(400, f"rolls_completed cannot exceed total quantity {total}")
-    ts = now_iso()
-    update_entry = {"at": ts, "from": prev, "to": new_total, "delta": new_total - prev}
-    is_full = new_total >= total
-    new_status = "completed" if is_full else "partial_complete"
+        raise HTTPException(400, f"Cannot add {delta} rolls; only {total - prev} remaining of {total}")
+    now_dt = datetime.now(timezone.utc)
+    ts = now_dt.isoformat()
     item_code = prod.get("item_code") or make_item_code(prod["fabric_type"], prod["color"])
-    set_fields = {"completed_rolls": new_total, "status": new_status,
+    created_codes = []
+    for i, w in enumerate(weights):
+        rn = prev + 1 + i
+        rc = make_roll_code(item_code, now_dt, rn)
+        await db.rolls.insert_one({
+            "id": make_id(), "roll_code": rc, "production_id": prod_id,
+            "item_code": item_code, "fabric_type": prod["fabric_type"], "color": prod["color"],
+            "weight_kg": w, "roll_number": rn, "status": "produced",
+            "produced_at": ts, "received_at": None,
+            "shipped_at": None, "shipment_id": None, "order_id": None,
+        })
+        created_codes.append(rc)
+    batch_kg = round(sum(weights), 2)
+    update_entry = {"at": ts, "from": prev, "to": new_total, "delta": delta,
+                    "total_kg": batch_kg, "roll_codes": created_codes}
+    is_full = new_total >= total
+    set_fields = {"completed_rolls": new_total, "status": "completed" if is_full else "partial_complete",
                   "last_progress_at": ts, "item_code": item_code}
     if is_full:
         set_fields["completed_at"] = ts
     await db.productions.update_one({"id": prod_id},
         {"$set": set_fields, "$push": {"updates": update_entry}})
-    # Create / extend single pending stock entry whose qty grows with completion
-    existing = await db.stock.find_one({"production_id": prod_id}, {"_id": 0})
-    if existing:
-        await db.stock.update_one({"id": existing["id"]},
-            {"$set": {"quantity_rolls": new_total, "item_code": item_code,
-                      "production_done": is_full}})
-    else:
-        await db.stock.insert_one({
-            "id": make_id(), "production_id": prod_id, "item_code": item_code,
-            "fabric_type": prod["fabric_type"], "color": prod["color"],
-            "quantity_rolls": new_total, "received_qty": 0,
-            "status": "pending", "production_done": is_full,
-            "created_at": ts, "approved_at": None,
-        })
     await add_event("production_progress" if not is_full else "production_completed",
-        f"{'Completed' if is_full else 'Progress update'}: {update_entry['delta']} rolls of "
+        f"{'Completed' if is_full else 'Progress'}: {delta} roll(s) {batch_kg}kg of "
         f"{prod['color']} {prod['fabric_type']} [{item_code}] ({new_total}/{total})",
-        {"production_id": prod_id, "item_code": item_code,
-         "delta": update_entry["delta"], "cumulative": new_total})
+        {"production_id": prod_id, "item_code": item_code, "delta": delta, "cumulative": new_total})
     fresh = await db.productions.find_one({"id": prod_id}, {"_id": 0})
     return fresh
 
 
 # =====================================================================
-# Warehouse Inbound (now requires scan + qty)
+# Rolls + Warehouse Inbound (scan roll QR one-by-one)
 # =====================================================================
-@api_router.get("/warehouse/stock")
-async def list_stock(status: Optional[str] = None, _u: dict = Depends(get_current_user)):
+@api_router.get("/rolls")
+async def list_rolls(status: Optional[str] = None, item_code: Optional[str] = None,
+                     production_id: Optional[str] = None, _u: dict = Depends(get_current_user)):
     q = {}
     if status: q["status"] = status
-    docs = await db.stock.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
-    for d in docs:
-        d.setdefault("item_code", make_item_code(d.get("fabric_type", "Cotton"), d.get("color", "Ivory White")))
-        d.setdefault("received_qty", d.get("quantity_rolls") if d.get("status") == "in_stock" else None)
+    if item_code: q["item_code"] = item_code.upper()
+    if production_id: q["production_id"] = production_id
+    docs = await db.rolls.find(q, {"_id": 0}).sort("produced_at", -1).to_list(3000)
     return docs
 
 
-@api_router.post("/warehouse/{stock_id}/approve")
-async def approve_stock(stock_id: str, payload: StockApprove, _u: dict = Depends(require_roles("warehouse"))):
-    item = await db.stock.find_one({"id": stock_id}, {"_id": 0})
-    if not item: raise HTTPException(404, "Stock item not found")
-    if item["status"] == "in_stock": return item
-    expected_code = item.get("item_code") or make_item_code(item["fabric_type"], item["color"])
-    if payload.item_code.upper() != expected_code.upper():
-        raise HTTPException(400, f"Scanned code {payload.item_code} does not match expected {expected_code}")
-    # Rolling cap: cannot receive more than what production has currently completed
-    already_received = int(item.get("received_qty") or 0)
-    cap = int(item.get("quantity_rolls", 0))
-    new_received_total = already_received + int(payload.received_qty)
-    if new_received_total > cap:
-        remaining = max(0, cap - already_received)
-        raise HTTPException(
-            400,
-            f"Cannot receive {payload.received_qty}; only {remaining} remaining "
-            f"(production completed {cap}, already received {already_received})"
-        )
-    approved_at = now_iso()
-    fully_received = new_received_total >= cap and item.get("production_done", True)
-    await db.stock.update_one({"id": stock_id},
-        {"$set": {
-            "status": "in_stock" if fully_received else "partial_received",
-            "approved_at": approved_at,
-            "received_qty": new_received_total,
-            "item_code": expected_code,
-        }})
-    await add_event("warehouse_approved",
-        f"Warehouse received {payload.received_qty} rolls of {item['color']} {item['fabric_type']} [{expected_code}]"
-        f" ({'COMPLETE' if fully_received else f'{new_received_total}/{cap}'})",
-        {"stock_id": stock_id, "item_code": expected_code, "received_qty": int(payload.received_qty),
-         "cumulative": new_received_total})
-    item["status"] = "in_stock" if fully_received else "partial_received"
-    item["approved_at"] = approved_at
-    item["received_qty"] = new_received_total
-    item["item_code"] = expected_code
-    return clean(item)
+@api_router.get("/rolls/{roll_code}")
+async def get_roll(roll_code: str, _u: dict = Depends(get_current_user)):
+    r = await db.rolls.find_one({"roll_code": roll_code.strip().upper()}, {"_id": 0})
+    if not r: raise HTTPException(404, f"Unknown roll code: {roll_code}")
+    return r
+
+
+def _group_rolls(rolls: List[dict]) -> List[dict]:
+    """Group a flat roll list by item_code with totals + nested rolls."""
+    groups = {}
+    for r in rolls:
+        g = groups.setdefault(r["item_code"], {
+            "item_code": r["item_code"], "fabric_type": r["fabric_type"],
+            "color": r["color"], "roll_count": 0, "total_kg": 0.0, "rolls": [],
+        })
+        g["roll_count"] += 1
+        g["total_kg"] = round(g["total_kg"] + float(r.get("weight_kg", 0)), 2)
+        g["rolls"].append(r)
+    return sorted(groups.values(), key=lambda x: x["item_code"])
+
+
+@api_router.get("/warehouse/stock")
+async def warehouse_stock(_u: dict = Depends(get_current_user)):
+    """In-stock rolls grouped by item code (fabric+color)."""
+    rolls = await db.rolls.find({"status": "in_stock"}, {"_id": 0}).sort("received_at", -1).to_list(3000)
+    return _group_rolls(rolls)
+
+
+@api_router.get("/warehouse/inbound")
+async def warehouse_inbound(_u: dict = Depends(get_current_user)):
+    """Produced rolls still awaiting warehouse scan-in, grouped by item code."""
+    rolls = await db.rolls.find({"status": "produced"}, {"_id": 0}).sort("produced_at", -1).to_list(3000)
+    return _group_rolls(rolls)
+
+
+@api_router.post("/warehouse/scan-in")
+async def scan_in_roll(payload: ScanInPayload, _u: dict = Depends(require_roles("warehouse"))):
+    rc = payload.roll_code.strip().upper()
+    roll = await db.rolls.find_one({"roll_code": rc}, {"_id": 0})
+    if not roll:
+        raise HTTPException(404, f"Unknown roll code: {rc}")
+    if roll["status"] == "in_stock":
+        return roll
+    if roll["status"] == "shipped":
+        raise HTTPException(400, f"Roll {rc} has already been shipped")
+    ts = now_iso()
+    await db.rolls.update_one({"roll_code": rc}, {"$set": {"status": "in_stock", "received_at": ts}})
+    await add_event("warehouse_received_roll",
+        f"Warehouse received roll {rc} — {roll['weight_kg']} kg of {roll['color']} {roll['fabric_type']}",
+        {"roll_code": rc, "item_code": roll["item_code"], "weight_kg": roll["weight_kg"]})
+    roll["status"] = "in_stock"; roll["received_at"] = ts
+    return clean(roll)
 
 
 # =====================================================================
@@ -685,70 +704,62 @@ async def create_shipment(payload: ShipmentCreate, _u: dict = Depends(require_ro
     if not order: raise HTTPException(404, "Sales order not found")
     order = normalize_sales_order(order)
 
-    # Validate each line in shipment against the order's remaining quantities
     items_by_code = {it["item_code"]: it for it in order["items"]}
     shipment_lines = []
+    allocations = []  # list of (item_code, [roll docs])
     for sl in payload.items:
         code = sl.item_code.upper()
         target = items_by_code.get(code)
         if not target:
             raise HTTPException(400, f"Item code {code} is not part of order {order['order_number']}")
+        qty = int(sl.quantity_rolls)
         remaining = int(target["quantity_rolls"]) - int(target.get("shipped_rolls", 0))
-        if int(sl.quantity_rolls) > remaining:
-            raise HTTPException(400,
-                f"Cannot ship {sl.quantity_rolls} of {code}; only {remaining} remaining on this PO")
+        if qty > remaining:
+            raise HTTPException(400, f"Cannot ship {qty} of {code}; only {remaining} remaining on this PO")
+        # Allocate in-stock rolls (oldest received first) to capture real weights
+        avail = await db.rolls.find({"item_code": code, "status": "in_stock"}, {"_id": 0}).sort("received_at", 1).to_list(3000)
+        if len(avail) < qty:
+            raise HTTPException(400, f"Only {len(avail)} in-stock roll(s) of {code}; cannot ship {qty}")
+        chosen = avail[:qty]
+        line_rolls = [{"roll_code": r["roll_code"], "weight_kg": r["weight_kg"]} for r in chosen]
+        line_kg = round(sum(float(r["weight_kg"]) for r in chosen), 2)
         shipment_lines.append({
-            "item_code": code,
-            "fabric_type": target["fabric_type"],
-            "color": target["color"],
-            "quantity_rolls": int(sl.quantity_rolls),
+            "item_code": code, "fabric_type": target["fabric_type"], "color": target["color"],
+            "quantity_rolls": qty, "total_kg": line_kg, "rolls": line_rolls,
         })
+        allocations.append((code, chosen))
 
-    # Determine batch number (count existing shipments for this PO)
     batch_number = await db.shipments.count_documents({"order_id": payload.order_id}) + 1
     surat_jalan_no = f"SJ-{order['order_number']}-{batch_number:02d}"
+    total_kg = round(sum(l["total_kg"] for l in shipment_lines), 2)
     shipment = {
-        "id": make_id(),
-        "order_id": payload.order_id,
-        "order_number": order["order_number"],
-        "customer": order["customer"],
-        "batch_number": batch_number,
-        "surat_jalan_no": surat_jalan_no,
-        "items": shipment_lines,
-        "created_at": now_iso(),
+        "id": make_id(), "order_id": payload.order_id, "order_number": order["order_number"],
+        "customer": order["customer"], "batch_number": batch_number,
+        "surat_jalan_no": surat_jalan_no, "items": shipment_lines,
+        "total_kg": total_kg, "created_at": now_iso(),
     }
     await db.shipments.insert_one(shipment.copy())
 
-    # Atomic $inc per line — safe under concurrent shipments on the same PO
-    for sl in shipment_lines:
+    # Mark allocated rolls shipped + atomically increment shipped_rolls per line
+    ts = now_iso()
+    for (code, chosen), sl in zip(allocations, shipment_lines):
+        for r in chosen:
+            await db.rolls.update_one({"roll_code": r["roll_code"]},
+                {"$set": {"status": "shipped", "shipped_at": ts,
+                          "shipment_id": shipment["id"], "order_id": payload.order_id}})
         result = await db.sales_orders.update_one(
-            {"id": payload.order_id, "items.item_code": sl["item_code"]},
-            {"$inc": {"items.$[el].shipped_rolls": int(sl["quantity_rolls"])}},
-            array_filters=[{"el.item_code": sl["item_code"]}],
+            {"id": payload.order_id, "items.item_code": code},
+            {"$inc": {"items.$[el].shipped_rolls": sl["quantity_rolls"]}},
+            array_filters=[{"el.item_code": code}],
         )
         if result.modified_count != 1:
-            # Should not happen because we validated before insert; defensive cleanup.
             await db.shipments.delete_one({"id": shipment["id"]})
-            raise HTTPException(409, f"Concurrent update on {sl['item_code']}; please retry")
-
-    # Re-verify no line was over-shipped due to a race window
-    fresh = await db.sales_orders.find_one({"id": payload.order_id}, {"_id": 0, "items": 1})
-    for it in (fresh or {}).get("items", []):
-        if int(it.get("shipped_rolls", 0)) > int(it.get("quantity_rolls", 0)):
-            # Roll back our increments
-            for sl in shipment_lines:
-                await db.sales_orders.update_one(
-                    {"id": payload.order_id, "items.item_code": sl["item_code"]},
-                    {"$inc": {"items.$[el].shipped_rolls": -int(sl["quantity_rolls"])}},
-                    array_filters=[{"el.item_code": sl["item_code"]}],
-                )
-            await db.shipments.delete_one({"id": shipment["id"]})
-            raise HTTPException(409, f"Race detected: {it['item_code']} would exceed PO qty; retry")
+            raise HTTPException(409, f"Concurrent update on {code}; please retry")
 
     await add_event("shipment_created",
-        f"Shipment {surat_jalan_no} dispatched to {order['customer']} ({sum(s['quantity_rolls'] for s in shipment_lines)} rolls)",
+        f"Shipment {surat_jalan_no} to {order['customer']} "
+        f"({sum(l['quantity_rolls'] for l in shipment_lines)} rolls · {total_kg} kg)",
         {"order_id": payload.order_id, "shipment_id": shipment["id"], "batch": batch_number})
-
     return clean(shipment)
 
 
@@ -850,13 +861,10 @@ async def get_kpi(_u: dict = Depends(get_current_user)):
     async for t in db.transactions.find({"type": "revenue", "created_at": {"$gte": today_start}},
                                          {"_id": 0, "amount": 1}):
         today_revenue += float(t.get("amount", 0))
-    rolls_produced = 0
-    async for p in db.productions.find({"status": "completed", "completed_at": {"$gte": today_start}},
-                                        {"_id": 0, "quantity_rolls": 1}):
-        rolls_produced += int(p.get("quantity_rolls", 0))
-    pending_stock = await db.stock.count_documents({"status": "pending"})
-    active_production = await db.productions.count_documents({"status": "active"})
-    in_stock_count = await db.stock.count_documents({"status": "in_stock"})
+    rolls_produced = await db.rolls.count_documents({"produced_at": {"$gte": today_start}})
+    pending_stock = await db.rolls.count_documents({"status": "produced"})
+    active_production = await db.productions.count_documents({"status": {"$in": ["active", "partial_complete"]}})
+    in_stock_count = await db.rolls.count_documents({"status": "in_stock"})
     pending_orders = await db.sales_orders.count_documents({"status": {"$in": ["pending", "partial"]}})
     total_receivables = 0.0
     async for o in db.sales_orders.find({"$expr": {"$lt": ["$amount_paid", "$total"]}}, {"_id": 0, "total": 1, "amount_paid": 1}):
@@ -882,81 +890,96 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
     if existing > 0 and not force:
         return {"seeded": False, "message": "Data already present"}
     if force:
-        await db.productions.delete_many({}); await db.stock.delete_many({})
-        await db.sales_orders.delete_many({}); await db.transactions.delete_many({})
-        await db.factory_events.delete_many({}); await db.purchase_orders.delete_many({})
-        await db.shipments.delete_many({})
+        for coll in ("productions", "stock", "rolls", "sales_orders",
+                     "transactions", "factory_events", "purchase_orders", "shipments"):
+            await db[coll].delete_many({})
 
     base_time = datetime.now(timezone.utc) - timedelta(hours=6)
     today = datetime.now(timezone.utc).date()
 
-    actives = [
-        {"fabric_type": "Cotton",    "color": "Ivory White",    "quantity_rolls": 80,  "operator": "Line A"},
-        {"fabric_type": "Polyester", "color": "Navy Blue",      "quantity_rolls": 120, "operator": "Line B"},
-        {"fabric_type": "Rayon",     "color": "Emerald Green",  "quantity_rolls": 65,  "operator": "Line C"},
-    ]
-    for i, a in enumerate(actives):
-        t = (base_time + timedelta(minutes=15 * i)).isoformat()
-        doc = {"id": make_id(), **a,
-               "item_code": make_item_code(a["fabric_type"], a["color"]),
-               "status": "active", "created_at": t, "completed_at": None}
-        await db.productions.insert_one(doc.copy())
-        await db.factory_events.insert_one({
-            "id": make_id(), "kind": "production_started",
-            "message": f"Production started: {a['quantity_rolls']} rolls of {a['color']} {a['fabric_type']} [{doc['item_code']}]",
-            "meta": {"production_id": doc["id"], "item_code": doc["item_code"]}, "created_at": t,
-        })
+    def wkg(n: int) -> float:
+        return round(22.0 + (n % 7) * 1.35, 2)
 
-    completed = [
-        # (fabric, color, qty, line, received_or_pending)
-        ("Linen", "Charcoal", 50, "Line A", "received", 48),  # received with 2 missing
-        ("Denim", "Indigo",   95, "Line B", "pending",  None),
-        ("Cotton","Navy Blue",60, "Line A", "received", 60),
-    ]
-    for i, (f, col, qty, line, recv, rqty) in enumerate(completed):
-        t1 = (base_time + timedelta(hours=1, minutes=10 * i)).isoformat()
-        t2 = (base_time + timedelta(hours=3, minutes=10 * i)).isoformat()
-        pid = make_id()
-        code = make_item_code(f, col)
-        await db.productions.insert_one({
-            "id": pid, "fabric_type": f, "color": col, "quantity_rolls": qty,
-            "operator": line, "item_code": code,
-            "status": "completed", "created_at": t1, "completed_at": t2,
-        })
-        sid = make_id()
-        stock = {
-            "id": sid, "production_id": pid, "item_code": code,
-            "fabric_type": f, "color": col,
-            "quantity_rolls": rqty if recv == "received" else qty,
-            "received_qty": rqty if recv == "received" else None,
-            "status": "in_stock" if recv == "received" else "pending",
-            "created_at": t2,
-            "approved_at": t2 if recv == "received" else None,
-        }
-        await db.stock.insert_one(stock)
-        if recv == "received":
-            await db.factory_events.insert_one({
-                "id": make_id(), "kind": "warehouse_approved",
-                "message": f"Warehouse received {rqty} rolls of {col} {f} [{code}]",
-                "meta": {"stock_id": sid, "item_code": code}, "created_at": t2,
+    async def make_rolls(production_id, item_code, fabric, color, count,
+                         produced_dt, status, received_dt=None, start_n=1):
+        for k in range(count):
+            rn = start_n + k
+            rc = make_roll_code(item_code, produced_dt + timedelta(seconds=rn), rn)
+            await db.rolls.insert_one({
+                "id": make_id(), "roll_code": rc, "production_id": production_id,
+                "item_code": item_code, "fabric_type": fabric, "color": color,
+                "weight_kg": wkg(rn + count), "roll_number": rn, "status": status,
+                "produced_at": (produced_dt + timedelta(seconds=rn)).isoformat(),
+                "received_at": received_dt.isoformat() if received_dt else None,
+                "shipped_at": None, "shipment_id": None, "order_id": None,
             })
 
-    # Standalone in-stock items (no production trace)
-    in_stocks = [
-        ("Cotton", "Ivory White", 200), ("Silk", "Burgundy", 40),
-        ("Polyester", "Navy Blue", 150), ("Cotton", "Navy Blue", 80),
+    # ---- Productions (active / partial / completed) with per-roll stock ----
+    # (fabric, color, qty, line, status, produced_count, received_count)
+    prods = [
+        ("Polyester", "Navy Blue",     120, "Line B", "active",           0,  0),
+        ("Cotton",    "Ivory White",    80, "Line A", "partial_complete", 10, 0),
+        ("Rayon",     "Emerald Green",  65, "Line C", "partial_complete", 20, 12),
+        ("Linen",     "Charcoal",       50, "Line A", "completed",        50, 48),
+        ("Denim",     "Indigo",         30, "Line B", "completed",        30, 0),
+        ("Cotton",    "Navy Blue",      40, "Line A", "completed",        40, 40),
     ]
-    for i, (f, c, q) in enumerate(in_stocks):
-        t = (base_time + timedelta(hours=2, minutes=20 * i)).isoformat()
-        code = make_item_code(f, c)
-        await db.stock.insert_one({
-            "id": make_id(), "production_id": None, "item_code": code,
-            "fabric_type": f, "color": c, "quantity_rolls": q, "received_qty": q,
-            "status": "in_stock", "created_at": t, "approved_at": t,
+    for i, (f, col, qty, line, st, made, recv) in enumerate(prods):
+        t1 = (base_time + timedelta(minutes=15 * i))
+        t2 = (base_time + timedelta(hours=2, minutes=10 * i))
+        pid = make_id()
+        code = make_item_code(f, col)
+        updates = []
+        if made > 0:
+            updates = [{"at": t1.isoformat(), "from": 0, "to": made, "delta": made,
+                        "total_kg": round(sum(wkg(n + made) for n in range(1, made + 1)), 2)}]
+        await db.productions.insert_one({
+            "id": pid, "fabric_type": f, "color": col, "quantity_rolls": qty,
+            "completed_rolls": made, "operator": line, "item_code": code,
+            "status": st, "created_at": t1.isoformat(),
+            "completed_at": t2.isoformat() if st == "completed" else None,
+            "last_progress_at": t1.isoformat() if made else None, "updates": updates,
+        })
+        if recv > 0:
+            await make_rolls(pid, code, f, col, recv, t1, "in_stock", received_dt=t2, start_n=1)
+        if made - recv > 0:
+            await make_rolls(pid, code, f, col, made - recv, t1, "produced", start_n=recv + 1)
+        await db.factory_events.insert_one({
+            "id": make_id(), "kind": "production_started",
+            "message": f"Production started: {qty} rolls of {col} {f} [{code}]",
+            "meta": {"production_id": pid, "item_code": code}, "created_at": t1.isoformat(),
         })
 
-    # Multi-line sales orders
-    # (customer, items: [(fabric, color, qty, price)], days_until_due, payment_ratio, shipment_state)
+    # ---- Standalone in-stock rolls (no production trace) ----
+    in_stocks = [("Cotton", "Ivory White", 60), ("Silk", "Burgundy", 20),
+                 ("Polyester", "Navy Blue", 80), ("Cotton", "Navy Blue", 30)]
+    for i, (f, c, q) in enumerate(in_stocks):
+        t = (base_time + timedelta(hours=1, minutes=20 * i))
+        await make_rolls(None, make_item_code(f, c), f, c, q, t, "in_stock", received_dt=t, start_n=1)
+
+    # ---- Helper: build a seeded shipment by allocating in-stock rolls ----
+    async def seed_ship(order_id, order_no, cust, lines, t):
+        sid = make_id()
+        ship_lines = []
+        for code, fab, col, qty in lines:
+            avail = await db.rolls.find({"item_code": code, "status": "in_stock"},
+                                        {"_id": 0}).sort("received_at", 1).to_list(2000)
+            chosen = avail[:qty]
+            for r in chosen:
+                await db.rolls.update_one({"roll_code": r["roll_code"]},
+                    {"$set": {"status": "shipped", "shipped_at": t, "shipment_id": sid, "order_id": order_id}})
+            line_kg = round(sum(float(r["weight_kg"]) for r in chosen), 2)
+            ship_lines.append({"item_code": code, "fabric_type": fab, "color": col,
+                               "quantity_rolls": len(chosen), "total_kg": line_kg,
+                               "rolls": [{"roll_code": r["roll_code"], "weight_kg": r["weight_kg"]} for r in chosen]})
+        await db.shipments.insert_one({
+            "id": sid, "order_id": order_id, "order_number": order_no, "customer": cust,
+            "batch_number": 1, "surat_jalan_no": f"SJ-{order_no}-01", "items": ship_lines,
+            "total_kg": round(sum(l["total_kg"] for l in ship_lines), 2), "created_at": t,
+        })
+        return {l["item_code"]: l["quantity_rolls"] for l in ship_lines}
+
+    # ---- Multi-line sales orders ----
     customers = [
         ("PT Bumi Tekstil",  [("Cotton", "Ivory White", 30, 250000.0),
                               ("Cotton", "Navy Blue",   20, 250000.0)],  7,  1.0, "complete"),
@@ -968,59 +991,44 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
     ]
     for i, (cust, item_specs, days, paid_ratio, ship_state) in enumerate(customers):
         t = (base_time + timedelta(hours=4, minutes=15 * i)).isoformat()
-        items = []
-        total = 0.0
+        items, total = [], 0.0
         for f, c, qty, price in item_specs:
-            shipped = 0
-            if ship_state == "complete": shipped = qty
-            elif ship_state == "partial" and qty > 1: shipped = qty // 3  # ~33% shipped
-            items.append({
-                "item_code": make_item_code(f, c), "fabric_type": f, "color": c,
-                "quantity_rolls": qty, "unit_price": price, "shipped_rolls": shipped,
-            })
+            items.append({"item_code": make_item_code(f, c), "fabric_type": f, "color": c,
+                          "quantity_rolls": qty, "unit_price": price, "shipped_rolls": 0})
             total += qty * price
         total = round(total, 2)
         amount_paid = round(total * paid_ratio, 2)
-        order_no = f"SO-{1001 + i}"
-        oid = make_id()
+        order_no = f"SO-{1001 + i}"; oid = make_id()
         due = (today + timedelta(days=days)).isoformat()
         await db.sales_orders.insert_one({
-            "id": oid, "order_number": order_no, "customer": cust,
-            "items": items, "total": total, "amount_paid": amount_paid,
-            "payment_due_date": due, "status": derive_status(amount_paid, total),
-            "created_at": t,
+            "id": oid, "order_number": order_no, "customer": cust, "items": items,
+            "total": total, "amount_paid": amount_paid, "payment_due_date": due,
+            "status": derive_status(amount_paid, total), "created_at": t,
         })
         if amount_paid > 0:
             await db.transactions.insert_one({
-                "id": make_id(), "ref": order_no,
-                "description": f"Payment received from {cust}",
-                "type": "revenue", "amount": amount_paid, "created_at": t,
-            })
+                "id": make_id(), "ref": order_no, "description": f"Payment received from {cust}",
+                "type": "revenue", "amount": amount_paid, "created_at": t})
         await db.factory_events.insert_one({
             "id": make_id(), "kind": "sales_order_created",
             "message": f"New sales order {order_no} from {cust} — Rp {total:,.0f}",
-            "meta": {"order_id": oid}, "created_at": t,
-        })
-        # Create matching shipments for partial/complete
+            "meta": {"order_id": oid}, "created_at": t})
+        # Allocate shipments for complete / partial
+        ship_lines = None
         if ship_state == "complete":
-            ship_lines = [{"item_code": it["item_code"], "fabric_type": it["fabric_type"],
-                           "color": it["color"], "quantity_rolls": it["quantity_rolls"]} for it in items]
-            await db.shipments.insert_one({
-                "id": make_id(), "order_id": oid, "order_number": order_no, "customer": cust,
-                "batch_number": 1, "surat_jalan_no": f"SJ-{order_no}-01",
-                "items": ship_lines, "created_at": t,
-            })
+            ship_lines = [(it["item_code"], it["fabric_type"], it["color"], it["quantity_rolls"]) for it in items]
         elif ship_state == "partial":
-            ship_lines = [{"item_code": it["item_code"], "fabric_type": it["fabric_type"],
-                           "color": it["color"], "quantity_rolls": it["shipped_rolls"]} for it in items if it["shipped_rolls"] > 0]
-            if ship_lines:
-                await db.shipments.insert_one({
-                    "id": make_id(), "order_id": oid, "order_number": order_no, "customer": cust,
-                    "batch_number": 1, "surat_jalan_no": f"SJ-{order_no}-01",
-                    "items": ship_lines, "created_at": t,
-                })
+            ship_lines = [(it["item_code"], it["fabric_type"], it["color"], max(1, it["quantity_rolls"] // 3)) for it in items]
+        if ship_lines:
+            shipped_map = await seed_ship(oid, order_no, cust, ship_lines, t)
+            for it in items:
+                got = shipped_map.get(it["item_code"], 0)
+                await db.sales_orders.update_one(
+                    {"id": oid, "items.item_code": it["item_code"]},
+                    {"$set": {"items.$[el].shipped_rolls": got}},
+                    array_filters=[{"el.item_code": it["item_code"]}])
 
-    # Purchase orders
+    # ---- Purchase orders ----
     suppliers = [
         ("PT Serat Nusantara", "Raw cotton bales",   500.0, "kg", 35000.0,  10,  0.0),
         ("CV Benang Mas",      "Polyester yarn",     800.0, "kg", 28000.0,   4,  0.5),
@@ -1033,21 +1041,18 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
         po_no = f"PO-{2001 + i}"; due = (today + timedelta(days=days)).isoformat()
         pid = make_id()
         await db.purchase_orders.insert_one({
-            "id": pid, "po_number": po_no, "supplier": sup,
-            "item_description": item, "quantity": qty, "unit": unit, "unit_price": price,
-            "total": total, "amount_paid": paid, "payment_due_date": due,
-            "status": derive_status(paid, total), "created_at": t,
-        })
+            "id": pid, "po_number": po_no, "supplier": sup, "item_description": item,
+            "quantity": qty, "unit": unit, "unit_price": price, "total": total,
+            "amount_paid": paid, "payment_due_date": due,
+            "status": derive_status(paid, total), "created_at": t})
         if paid > 0:
             await db.transactions.insert_one({
                 "id": make_id(), "ref": po_no, "description": f"Payment to supplier {sup}",
-                "type": "expense", "amount": paid, "created_at": t,
-            })
+                "type": "expense", "amount": paid, "created_at": t})
         await db.factory_events.insert_one({
             "id": make_id(), "kind": "purchase_order_created",
             "message": f"PO {po_no} raised to {sup} — Rp {total:,.0f}",
-            "meta": {"po_id": pid}, "created_at": t,
-        })
+            "meta": {"po_id": pid}, "created_at": t})
 
     return {"seeded": True, "message": "Seed data inserted"}
 

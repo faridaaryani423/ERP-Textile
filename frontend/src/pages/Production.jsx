@@ -20,7 +20,7 @@ import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 const LINES = ["Line A", "Line B", "Line C"];
 
 export default function Production({ activeSection }) {
-  const { productions, createProduction, completeProduction, updateProductionProgress } = useApp();
+  const { productions, createProduction, updateProductionProgress } = useApp();
   const dr = useDateRange(7);
   const filteredProductions = dr.filter(productions, "created_at");
   const [form, setForm] = useState({
@@ -28,7 +28,6 @@ export default function Production({ activeSection }) {
     quantity_rolls: "", operator: "Line A",
   });
   const [submitting, setSubmitting] = useState(false);
-  const [completingId, setCompletingId] = useState(null);
   const [progressItem, setProgressItem] = useState(null);
   const [progressOpen, setProgressOpen] = useState(false);
 
@@ -56,22 +55,18 @@ export default function Production({ activeSection }) {
     } finally { setSubmitting(false); }
   };
 
-  const onComplete = async (id) => {
-    setCompletingId(id);
-    try {
-      await completeProduction(id);
-      toast.success("Marked complete — awaiting warehouse scan-in");
-    } catch (_e) { toast.error("Failed to mark complete"); }
-    finally { setCompletingId(null); }
-  };
-
-  const onUpdateProgress = (p) => {
-    setProgressItem(p);
+  const onComplete = (p) => {
+    setProgressItem({ ...p, _completeMode: true });
     setProgressOpen(true);
   };
 
-  const submitProgress = async (id, newTotal) => {
-    await updateProductionProgress(id, newTotal);
+  const onUpdateProgress = (p) => {
+    setProgressItem({ ...p, _completeMode: false });
+    setProgressOpen(true);
+  };
+
+  const submitProgress = async (id, weights) => {
+    await updateProductionProgress(id, weights);
   };
 
   const fmtDur = (fromIso) => {
@@ -204,12 +199,10 @@ export default function Production({ activeSection }) {
                           data-testid={`btn-progress-${p.id}`}>
                           + Roll Update
                         </Button>
-                        <Button size="sm" onClick={() => onComplete(p.id)} disabled={completingId === p.id}
+                        <Button size="sm" onClick={() => onComplete(p)}
                           className="rounded-none bg-[hsl(var(--success))] hover:bg-[hsl(var(--success))]/85 text-white h-9"
                           data-testid={`btn-complete-${p.id}`}>
-                          {completingId === p.id
-                            ? <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" />
-                            : <CheckCircle2 className="w-3.5 h-3.5 mr-2" />}
+                          <CheckCircle2 className="w-3.5 h-3.5 mr-2" />
                           Mark as Complete
                         </Button>
                       </div>
@@ -238,21 +231,22 @@ export default function Production({ activeSection }) {
             <table className="w-full text-sm" data-testid="production-history-table">
               <thead>
                 <tr className="border-b border-border bg-accent/30">
-                  <Th>Code</Th><Th>Item</Th><Th>Produced</Th><Th>Received</Th><Th>Status</Th><Th>Received At</Th>
+                  <Th>Code</Th><Th>Item</Th><Th>Produced</Th><Th>Received</Th><Th>Total Kg</Th><Th>Status</Th><Th>Received At</Th>
                 </tr>
               </thead>
               <tbody>
                 {completed.length === 0 && (
-                  <tr><td colSpan={6} className="px-6 py-10 text-center text-muted-foreground">No completed runs yet.</td></tr>
+                  <tr><td colSpan={7} className="px-6 py-10 text-center text-muted-foreground">No completed runs yet.</td></tr>
                 )}
                 {completed.map((p) => (
                   <tr key={p.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`history-row-${p.id}`}>
                     <Td mono className="font-bold">{p.item_code}</Td>
                     <Td>{p.color} {p.fabric_type}</Td>
                     <Td mono className="font-semibold">{p.quantity_rolls}</Td>
-                    <Td mono className={p.received_qty != null ? (p.received_qty < p.quantity_rolls ? "text-[hsl(var(--warning))] font-semibold" : "text-[hsl(var(--success))] font-semibold") : "text-muted-foreground"}>
-                      {p.received_qty != null ? p.received_qty : "—"}
+                    <Td mono className={p.received_count != null ? (p.received_count < p.quantity_rolls ? "text-[hsl(var(--warning))] font-semibold" : "text-[hsl(var(--success))] font-semibold") : "text-muted-foreground"}>
+                      {p.received_count != null ? p.received_count : "—"}
                     </Td>
+                    <Td mono className="text-xs">{p.total_kg != null ? `${p.total_kg} kg` : "—"}</Td>
                     <Td>
                       {p.received_status === "received" && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[hsl(var(--success))] text-[hsl(var(--success))] font-mono text-[10px] tracking-[0.18em] uppercase">
@@ -281,7 +275,7 @@ export default function Production({ activeSection }) {
       <ProgressDialog
         open={progressOpen}
         setOpen={setProgressOpen}
-        item={progressItem ? (productions.find((p) => p.id === progressItem.id) || progressItem) : null}
+        item={progressItem ? { ...(productions.find((p) => p.id === progressItem.id) || progressItem), _completeMode: progressItem._completeMode } : null}
         onSubmit={submitProgress}
       />
     </div>
@@ -289,27 +283,47 @@ export default function Production({ activeSection }) {
 }
 
 function ProgressDialog({ open, setOpen, item, onSubmit }) {
-  const [val, setVal] = useState("");
+  const [count, setCount] = useState("");
+  const [weights, setWeights] = useState([]);
+  const [bulk, setBulk] = useState("");
   const [busy, setBusy] = useState(false);
-  const inputRef = useRef(null);
 
   const prev = item?.completed_rolls || 0;
   const total = item?.quantity_rolls || 0;
   const remaining = Math.max(0, total - prev);
   const updates = item?.updates || [];
+  const completeMode = !!item?._completeMode;
 
   useEffect(() => {
     if (open && item) {
-      setVal(String(Math.min(remaining, Math.max(1, Math.floor(total / 4)))));
-      setTimeout(() => inputRef.current?.focus(), 60);
+      const def = completeMode ? remaining : Math.min(remaining, 5);
+      setCount(String(def));
+      setWeights(Array.from({ length: def }, () => ""));
+      setBulk("");
     }
   }, [open, item?.id]); // eslint-disable-line
 
   if (!item) return null;
 
+  const onCountChange = (v) => {
+    setCount(v);
+    const c = parseInt(v, 10);
+    if (Number.isFinite(c) && c >= 0) {
+      setWeights((w) => {
+        const next = w.slice(0, c);
+        while (next.length < c) next.push("");
+        return next;
+      });
+    }
+  };
+  const setWeight = (i, v) => setWeights((w) => w.map((x, idx) => (idx === i ? v : x)));
+  const applyBulk = () => {
+    const b = bulk.trim();
+    if (b) setWeights((w) => w.map(() => b));
+  };
+
   const fmtTime = (iso) =>
     iso ? new Date(iso).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
-
   const fmtGap = (fromIso, toIso) => {
     if (!fromIso || !toIso) return "—";
     const ms = new Date(toIso).getTime() - new Date(fromIso).getTime();
@@ -317,39 +331,34 @@ function ProgressDialog({ open, setOpen, item, onSubmit }) {
     const m = Math.floor(ms / 60000);
     if (m < 1) return "<1m";
     if (m < 60) return `${m}m`;
-    const h = Math.floor(m / 60);
-    return `${h}j ${m % 60}m`;
+    return `${Math.floor(m / 60)}j ${m % 60}m`;
   };
 
-  // Build timeline rows: start → each update, with duration from previous moment
   const rows = updates.map((u, i) => ({
-    at: u.at,
-    delta: u.delta,
-    to: u.to,
+    at: u.at, delta: u.delta, to: u.to, total_kg: u.total_kg,
     gapFrom: i === 0 ? item.created_at : updates[i - 1].at,
   }));
 
-  const n = parseInt(val, 10);
-  const valid = Number.isFinite(n) && n >= 1 && n <= remaining;
-  const newTotal = prev + (n || 0);
+  const c = parseInt(count, 10);
+  const wNums = weights.map((x) => parseFloat(x));
+  const countOk = Number.isFinite(c) && c >= 1 && c <= remaining;
+  const weightsOk = wNums.length === c && wNums.every((x) => Number.isFinite(x) && x > 0);
+  const valid = countOk && weightsOk;
+  const newTotal = prev + (countOk ? c : 0);
+  const batchKg = wNums.reduce((a, x) => a + (Number.isFinite(x) ? x : 0), 0);
 
   const submit = async (e) => {
     e?.preventDefault();
-    if (!valid) {
-      toast.error(`Masukkan jumlah roll antara 1 dan ${remaining}`);
-      return;
-    }
+    if (!countOk) { toast.error(`Jumlah roll harus 1–${remaining}`); return; }
+    if (!weightsOk) { toast.error("Isi berat (kg) tiap roll, harus > 0"); return; }
     setBusy(true);
     try {
-      await onSubmit(item.id, prev + n);
-      toast.success(`Progress diperbarui: +${n} roll (${prev + n}/${total})`);
-      if (prev + n >= total) setOpen(false);
-      else setVal(String(Math.min(remaining - n, Math.max(1, Math.floor(total / 4)))));
+      await onSubmit(item.id, wNums.map((x) => Math.round(x * 100) / 100));
+      toast.success(`+${c} roll (${batchKg.toFixed(2)} kg) · ${newTotal}/${total}`);
+      setOpen(false);
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Gagal memperbarui progress");
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   };
 
   return (
@@ -357,23 +366,24 @@ function ProgressDialog({ open, setOpen, item, onSubmit }) {
       <DialogContent className="rounded-none border-border max-w-lg" data-testid="progress-dialog">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl tracking-tighter flex items-center gap-2">
-            <TrendingUp className="w-5 h-5 text-secondary" /> Update Progress · {item.item_code}
+            <TrendingUp className="w-5 h-5 text-secondary" /> {completeMode ? "Selesaikan Produksi" : "Update Progress"} · {item.item_code}
           </DialogTitle>
           <DialogDescription className="font-mono text-[10px] tracking-[0.22em] uppercase">
-            {item.color} {item.fabric_type} · {prev}/{total} roll selesai
+            {item.color} {item.fabric_type} · {prev}/{total} roll selesai · sisa {remaining}
           </DialogDescription>
         </DialogHeader>
 
         {/* History timeline */}
         <div className="border border-border" data-testid="progress-history">
           <div className="px-3 py-2 border-b border-border bg-accent/30 flex items-center gap-2 text-[10px] tracking-[0.22em] uppercase text-muted-foreground font-mono">
-            <History className="w-3.5 h-3.5" /> Riwayat Update · Jam & Durasi
+            <History className="w-3.5 h-3.5" /> Riwayat Update · Jam · Kg · Durasi
           </div>
           <table className="w-full text-sm" data-testid="progress-history-table">
             <thead>
               <tr className="border-b border-border bg-accent/10">
                 <th className="text-left px-3 py-2 text-[10px] tracking-[0.18em] uppercase text-muted-foreground font-mono">Jam Input</th>
                 <th className="text-left px-3 py-2 text-[10px] tracking-[0.18em] uppercase text-muted-foreground font-mono">+ Roll</th>
+                <th className="text-left px-3 py-2 text-[10px] tracking-[0.18em] uppercase text-muted-foreground font-mono">Kg</th>
                 <th className="text-left px-3 py-2 text-[10px] tracking-[0.18em] uppercase text-muted-foreground font-mono">Kumulatif</th>
                 <th className="text-right px-3 py-2 text-[10px] tracking-[0.18em] uppercase text-muted-foreground font-mono">Durasi</th>
               </tr>
@@ -381,16 +391,17 @@ function ProgressDialog({ open, setOpen, item, onSubmit }) {
             <tbody>
               <tr className="border-b border-border">
                 <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{fmtTime(item.created_at)}</td>
-                <td className="px-3 py-2 font-mono text-xs text-muted-foreground" colSpan={2}>Produksi dimulai</td>
+                <td className="px-3 py-2 font-mono text-xs text-muted-foreground" colSpan={3}>Produksi dimulai</td>
                 <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground">—</td>
               </tr>
               {rows.length === 0 && (
-                <tr><td colSpan={4} className="px-3 py-4 text-center text-muted-foreground text-xs font-mono">Belum ada update parsial.</td></tr>
+                <tr><td colSpan={5} className="px-3 py-4 text-center text-muted-foreground text-xs font-mono">Belum ada update parsial.</td></tr>
               )}
               {rows.map((r, i) => (
                 <tr key={i} className="border-b border-border last:border-0" data-testid={`progress-history-row-${i}`}>
                   <td className="px-3 py-2 font-mono text-xs">{fmtTime(r.at)}</td>
                   <td className="px-3 py-2 font-mono text-secondary font-semibold">+{r.delta}</td>
+                  <td className="px-3 py-2 font-mono text-xs">{r.total_kg != null ? `${r.total_kg}` : "—"}</td>
                   <td className="px-3 py-2 font-mono">{r.to}/{total}</td>
                   <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground">{fmtGap(r.gapFrom, r.at)}</td>
                 </tr>
@@ -400,37 +411,61 @@ function ProgressDialog({ open, setOpen, item, onSubmit }) {
         </div>
 
         <form onSubmit={submit} className="space-y-3">
-          <div className="flex flex-col gap-1.5">
-            <Label className="font-semibold text-sm flex flex-col leading-tight gap-0">
-              <span>Jumlah Roll Baru (Tambahan)</span>
-              <span className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-normal">
-                Roll yang diselesaikan update ini · max {remaining} (sisa = {total} − {prev}) · jam mengikuti waktu input
-              </span>
-            </Label>
-            <Input
-              ref={inputRef}
-              type="number"
-              min={1}
-              max={remaining}
-              value={val}
-              onChange={(e) => setVal(e.target.value)}
-              className="rounded-none border-border font-mono h-11 text-lg"
-              data-testid="progress-input"
-            />
-            {valid && (
-              <p className="text-xs text-muted-foreground font-mono">
-                Total kumulatif setelah update: <b className="text-foreground">{newTotal}/{total}</b>
-              </p>
-            )}
-            {val && !valid && (
-              <p className="text-xs text-[hsl(var(--warning))] font-mono">Masukkan jumlah roll antara 1 dan {remaining}.</p>
-            )}
+          <div className="flex items-end gap-3">
+            <div className="flex flex-col gap-1.5 w-40">
+              <Label className="font-semibold text-sm flex flex-col leading-tight gap-0">
+                <span>Jumlah Roll Baru</span>
+                <span className="text-[9px] tracking-[0.2em] uppercase text-muted-foreground font-normal">max {remaining}</span>
+              </Label>
+              <Input type="number" min={1} max={remaining} value={count}
+                onChange={(e) => onCountChange(e.target.value)}
+                className="rounded-none border-border font-mono h-10" data-testid="progress-count" />
+            </div>
+            <div className="flex flex-col gap-1.5 flex-1">
+              <Label className="font-semibold text-sm flex flex-col leading-tight gap-0">
+                <span>Isi semua (kg)</span>
+                <span className="text-[9px] tracking-[0.2em] uppercase text-muted-foreground font-normal">opsional · samakan berat</span>
+              </Label>
+              <div className="flex gap-2">
+                <Input type="number" step="0.01" min="0" value={bulk} placeholder="mis. 25.50"
+                  onChange={(e) => setBulk(e.target.value)}
+                  className="rounded-none border-border font-mono h-10" data-testid="progress-bulk" />
+                <Button type="button" variant="outline" className="rounded-none h-10 shrink-0"
+                  onClick={applyBulk} data-testid="progress-bulk-apply">Terapkan</Button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[10px] tracking-[0.2em] uppercase text-muted-foreground font-mono mb-1.5">
+              Berat per Roll (kg) · {weights.length} input
+            </div>
+            <div className="max-h-48 overflow-y-auto border border-border p-2 grid grid-cols-2 gap-2" data-testid="progress-weights">
+              {weights.length === 0 && (
+                <div className="col-span-2 text-center text-xs text-muted-foreground py-3 font-mono">Set jumlah roll dulu.</div>
+              )}
+              {weights.map((w, i) => (
+                <div key={i} className="flex items-center gap-1.5">
+                  <span className="font-mono text-[10px] text-muted-foreground w-12 shrink-0">#{prev + i + 1}</span>
+                  <Input type="number" step="0.01" min="0" value={w}
+                    onChange={(e) => setWeight(i, e.target.value)}
+                    placeholder="kg"
+                    className="rounded-none border-border font-mono h-9"
+                    data-testid={`progress-weight-${i}`} />
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-between mt-1.5 text-xs font-mono">
+              <span className="text-muted-foreground">Total kumulatif: <b className="text-foreground">{newTotal}/{total}</b></span>
+              <span className="text-muted-foreground">Total batch: <b className="text-foreground">{batchKg.toFixed(2)} kg</b></span>
+            </div>
             {valid && newTotal >= total && (
-              <p className="text-xs text-[hsl(var(--success))] font-mono flex items-center gap-1">
+              <p className="text-xs text-[hsl(var(--success))] font-mono flex items-center gap-1 mt-1">
                 <CheckCircle2 className="w-3.5 h-3.5" /> Update ini akan MENYELESAIKAN produksi.
               </p>
             )}
           </div>
+
           <DialogFooter>
             <Button type="button" variant="outline" className="rounded-none" onClick={() => setOpen(false)}>Tutup</Button>
             <Button type="submit" disabled={!valid || busy}

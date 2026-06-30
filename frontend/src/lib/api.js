@@ -6,11 +6,13 @@ export const api = {
   listProductions: () => http.get("/productions").then((r) => r.data),
   createProduction: (p) => http.post("/productions", p).then((r) => r.data),
   completeProduction: (id) => http.patch(`/productions/${id}/complete`).then((r) => r.data),
-  updateProductionProgress: (id, rolls_completed) =>
-    http.patch(`/productions/${id}/progress`, { rolls_completed }).then((r) => r.data),
-  // Warehouse
-  listStock: (status) => http.get("/warehouse/stock", { params: status ? { status } : {} }).then((r) => r.data),
-  approveStock: (id, payload) => http.post(`/warehouse/${id}/approve`, payload).then((r) => r.data),
+  updateProductionProgress: (id, weights) =>
+    http.patch(`/productions/${id}/progress`, { weights }).then((r) => r.data),
+  // Warehouse (roll-based)
+  listStock: () => http.get("/warehouse/stock").then((r) => r.data),
+  listInbound: () => http.get("/warehouse/inbound").then((r) => r.data),
+  scanInRoll: (roll_code) => http.post("/warehouse/scan-in", { roll_code }).then((r) => r.data),
+  getRoll: (code) => http.get(`/rolls/${encodeURIComponent(code)}`).then((r) => r.data),
   // Item Codes
   itemCatalog: () => http.get("/items/catalog").then((r) => r.data),
   itemTypes: () => http.get("/items/types").then((r) => r.data),
