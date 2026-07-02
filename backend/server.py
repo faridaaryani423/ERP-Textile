@@ -205,13 +205,6 @@ class ProductionProgress(BaseModel):
 class ScanInPayload(BaseModel):
     roll_code: str
 
-class SalesOrderLine(BaseModel):
-    item_code: Optional[str] = None
-    fabric_type: str
-    color: str
-    quantity_rolls: int = Field(gt=0)
-    unit_price: float = Field(gt=0)
-
 class SalesItemScan(BaseModel):
     roll_code: str
     kg: float = Field(gt=0)          # sold kg (<= roll weight)
@@ -645,7 +638,7 @@ async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(requi
             if res.modified_count != 1:
                 raise HTTPException(400, f"Roll {roll['roll_code']} baru saja diambil order lain")
             claimed.append(roll["roll_code"])
-    except HTTPException:
+    except Exception:
         for rc in claimed:
             await db.rolls.update_one({"roll_code": rc},
                 {"$set": {"status": "in_stock"}, "$unset": {"order_id": "", "sold_kg": "", "sold_at": ""}})

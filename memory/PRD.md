@@ -24,6 +24,14 @@ Build a modern, responsive ERP web app mockup for a textile manufacturing & reta
 - **Sales / Penjualan** — create sales orders, view orders ledger.
 - **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
 
+## Iteration 11 (2026-07) — Sales Roll-Scan (per-kg) + One-Click Outbound + Per-Roll QR Print + Item Master removed
+
+- **Sales reworked**: create order by scanning/typing a roll's unique QR (no fabric/color dropdowns). Only `in_stock` rolls addable. Line qty = **kg** (default = full roll weight, editable, cannot exceed roll weight). Price is **per kg**; order total = Σ(kg×price). Scanned rolls are **committed** to the order (roll status `in_stock→sold`, race-safe per-roll claim). `SalesItemScan{roll_code,kg,unit_price}`.
+- **Outbound one-click**: `POST /shipments {order_id}` ships ALL committed (`sold`) rolls of the order in one batch (`sold→shipped`); Surat Jalan lists per-roll weight + total kg. Warehouse button "Buat Surat Jalan".
+- **Per-roll QR print**: RollDetailDialog gained "Print Semua QR" (bulk grid print of all roll labels) + per-roll print. Available in Warehouse In-Stock details AND Production ("QR Roll" button on active/completed rows, via `api.listRolls?production_id`).
+- **Item Master removed** (menu + page + route).
+- Roll lifecycle: `produced → in_stock → sold → shipped`. Test report iteration_11 → **9/9 backend pytest + 5/5 frontend flows, zero issues**.
+
 ## Iteration 10 (2026-06) — Per-Roll Weights (kg) + QR per Roll + Roll-based Warehouse
 
 - **Per-roll model**: new `rolls` collection. Each roll = unique QR `FABRIC-COLOR-YYYYMMDDHHMM-NN` (e.g. `COT-NVY-202606251030-03`), weight_kg (2 dp), roll_number, status `produced→in_stock→shipped`, produced_at / received_at / shipped_at.
