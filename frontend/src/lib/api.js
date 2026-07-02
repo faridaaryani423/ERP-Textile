@@ -14,6 +14,10 @@ export const api = {
   listRolls: (params) => http.get("/rolls", { params: params || {} }).then((r) => r.data),
   scanInRoll: (roll_code) => http.post("/warehouse/scan-in", { roll_code }).then((r) => r.data),
   getRoll: (code) => http.get(`/rolls/${encodeURIComponent(code)}`).then((r) => r.data),
+  // Price & Customer databases
+  listPrices: () => http.get("/prices").then((r) => r.data),
+  upsertPrice: (code, price_per_kg) => http.put(`/prices/${encodeURIComponent(code)}`, { price_per_kg }).then((r) => r.data),
+  listCustomers: () => http.get("/customers").then((r) => r.data),
   // Item Codes
   itemCatalog: () => http.get("/items/catalog").then((r) => r.data),
   itemTypes: () => http.get("/items/types").then((r) => r.data),

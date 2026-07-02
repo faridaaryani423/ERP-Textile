@@ -230,6 +230,9 @@ class ShipmentCreate(BaseModel):
     order_id: str
     roll_codes: Optional[List[str]] = None  # None/empty = ship all unshipped
 
+class PriceUpsert(BaseModel):
+    price_per_kg: float = Field(ge=0)
+
 
 def derive_status(amount_paid: float, total: float) -> str:
     if amount_paid >= total: return "paid"
@@ -675,11 +678,105 @@ async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(requi
         "payment_due_date": payload.payment_due_date, "status": "pending", "created_at": ts,
     }
     await db.sales_orders.insert_one(order.copy())
+    await db.customers.update_one(
+        {"name": payload.customer.strip()},
+        {"$setOnInsert": {"id": make_id(), "name": payload.customer.strip(), "created_at": ts},
+         "$set": {"last_order_at": ts}}, upsert=True)
     await add_event("sales_order_created",
         f"New sales order {order_number} from {payload.customer} — "
         f"{len(items)} roll · {round(sum(i['kg'] for i in items),2)} kg · Rp {total:,.0f}",
         {"order_id": oid})
     return normalize_sales_order(order)
+
+
+# =====================================================================
+# Price Database (recommended price per kg by fabric+color / item code)
+# =====================================================================
+@api_router.get("/prices")
+async def list_prices(_u: dict = Depends(get_current_user)):
+    """Merge in-stock item codes with saved prices so Sales sees every sellable item."""
+    saved = {p["item_code"]: p for p in await db.prices.find({}, {"_id": 0}).to_list(1000)}
+    rolls = await db.rolls.find({"status": "in_stock"}, {"_id": 0}).to_list(5000)
+    groups = {}
+    for r in rolls:
+        g = groups.setdefault(r["item_code"], {"item_code": r["item_code"], "fabric_type": r["fabric_type"],
+            "color": r["color"], "roll_count": 0, "total_kg": 0.0})
+        g["roll_count"] += 1
+        g["total_kg"] = round(g["total_kg"] + float(r.get("weight_kg", 0)), 2)
+    # union of in-stock items + saved price items
+    codes = set(groups) | set(saved)
+    out = []
+    for code in codes:
+        g = groups.get(code)
+        s = saved.get(code)
+        out.append({
+            "item_code": code,
+            "fabric_type": (g or s)["fabric_type"],
+            "color": (g or s)["color"],
+            "roll_count": g["roll_count"] if g else 0,
+            "total_kg": g["total_kg"] if g else 0.0,
+            "price_per_kg": float(s["price_per_kg"]) if s else 0.0,
+            "updated_at": s.get("updated_at") if s else None,
+        })
+    return sorted(out, key=lambda x: x["item_code"])
+
+
+@api_router.put("/prices/{item_code}")
+async def upsert_price(item_code: str, payload: PriceUpsert, _u: dict = Depends(require_roles("sales"))):
+    code = item_code.strip().upper()
+    dec = decode_item_code(code)
+    sample = await db.rolls.find_one({"item_code": code}, {"_id": 0})
+    fabric = (dec or {}).get("fabric_type") or (sample or {}).get("fabric_type") or ""
+    color = (dec or {}).get("color") or (sample or {}).get("color") or ""
+    ts = now_iso()
+    await db.prices.update_one({"item_code": code},
+        {"$set": {"price_per_kg": round(float(payload.price_per_kg), 2), "updated_at": ts,
+                  "fabric_type": fabric, "color": color},
+         "$setOnInsert": {"id": make_id(), "item_code": code}}, upsert=True)
+    doc = await db.prices.find_one({"item_code": code}, {"_id": 0})
+    return doc
+
+
+# =====================================================================
+# Customer Database (aggregated purchase history from sales orders)
+# =====================================================================
+@api_router.get("/customers")
+async def list_customers(_u: dict = Depends(get_current_user)):
+    today = datetime.now(timezone.utc).date().isoformat()
+    orders = await db.sales_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(2000)
+    by_cust = {}
+    for o in orders:
+        o = normalize_sales_order(o)
+        c = by_cust.setdefault(o["customer"], {
+            "name": o["customer"], "orders_count": 0, "total_value": 0.0, "total_paid": 0.0,
+            "outstanding": 0.0, "late_count": 0, "pending_ship": 0, "partial_ship": 0,
+            "complete_ship": 0, "last_order_at": o.get("created_at"), "orders": [],
+        })
+        c["orders_count"] += 1
+        c["total_value"] = round(c["total_value"] + float(o.get("total", 0)), 2)
+        c["total_paid"] = round(c["total_paid"] + float(o.get("amount_paid", 0)), 2)
+        outstanding = max(0.0, float(o.get("total", 0)) - float(o.get("amount_paid", 0)))
+        c["outstanding"] = round(c["outstanding"] + outstanding, 2)
+        is_late = outstanding > 0 and o.get("payment_due_date") and o["payment_due_date"] < today
+        if is_late: c["late_count"] += 1
+        c[{"pending": "pending_ship", "partial_send": "partial_ship", "complete": "complete_ship"}
+          .get(o.get("shipment_status", "pending"), "pending_ship")] += 1
+        c["orders"].append({
+            "order_number": o["order_number"], "total": o.get("total", 0),
+            "amount_paid": o.get("amount_paid", 0), "outstanding": outstanding,
+            "payment_status": o.get("status"), "shipment_status": o.get("shipment_status"),
+            "payment_due_date": o.get("payment_due_date"), "is_late": bool(is_late),
+            "total_rolls": o.get("total_rolls", 0), "total_kg": o.get("total_kg", 0),
+            "created_at": o.get("created_at"),
+        })
+    # include customers with no orders yet (from customers collection)
+    for cdoc in await db.customers.find({}, {"_id": 0}).to_list(1000):
+        by_cust.setdefault(cdoc["name"], {
+            "name": cdoc["name"], "orders_count": 0, "total_value": 0.0, "total_paid": 0.0,
+            "outstanding": 0.0, "late_count": 0, "pending_ship": 0, "partial_ship": 0,
+            "complete_ship": 0, "last_order_at": cdoc.get("created_at"), "orders": [],
+        })
+    return sorted(by_cust.values(), key=lambda x: (x.get("last_order_at") or ""), reverse=True)
 
 
 @api_router.patch("/sales-orders/{order_id}/payment")
@@ -910,7 +1007,7 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
     if existing > 0 and not force:
         return {"seeded": False, "message": "Data already present"}
     if force:
-        for coll in ("productions", "stock", "rolls", "sales_orders",
+        for coll in ("productions", "stock", "rolls", "sales_orders", "prices", "customers",
                      "transactions", "factory_events", "purchase_orders", "shipments"):
             await db[coll].delete_many({})
 
@@ -976,6 +1073,17 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
     for i, (f, c, q) in enumerate(in_stocks):
         t = (base_time + timedelta(hours=1, minutes=20 * i))
         await make_rolls(None, make_item_code(f, c), f, c, q, t, "in_stock", received_dt=t, start_n=1)
+
+    # ---- Seed recommended prices per kg (by item code) ----
+    seed_prices = [
+        ("Cotton", "Ivory White", 65000.0), ("Cotton", "Navy Blue", 68000.0),
+        ("Polyester", "Navy Blue", 55000.0), ("Silk", "Burgundy", 120000.0),
+        ("Rayon", "Emerald Green", 72000.0), ("Linen", "Charcoal", 90000.0),
+    ]
+    for f, c, p in seed_prices:
+        await db.prices.insert_one({
+            "id": make_id(), "item_code": make_item_code(f, c), "fabric_type": f, "color": c,
+            "price_per_kg": p, "updated_at": (base_time + timedelta(hours=1)).isoformat()})
 
     # ---- Helper: claim N in-stock rolls into an order (full roll sold => consumed) ----
     async def claim_rolls(item_code, n, t):
@@ -1049,6 +1157,9 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
             "id": oid, "order_number": order_no, "customer": cust, "items": items,
             "total": total, "amount_paid": amount_paid, "payment_due_date": due,
             "status": derive_status(amount_paid, total), "created_at": t})
+        await db.customers.update_one({"name": cust},
+            {"$setOnInsert": {"id": make_id(), "name": cust, "created_at": t},
+             "$set": {"last_order_at": t}}, upsert=True)
         if amount_paid > 0:
             await db.transactions.insert_one({
                 "id": make_id(), "ref": order_no, "description": f"Payment received from {cust}",

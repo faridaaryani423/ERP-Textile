@@ -1,0 +1,44 @@
+{
+  "summary": "Iter13 — Verified Price DB (per-kg), Customer DB, customer autocomplete + auto-add, price prefill on scan, and outbound scan-only. Backend: 7/7 pytest pass in /app/backend/tests/test_iteration13_price_customer.py — (a) GET /api/prices returns 6 items with saved seed prices merged with in-stock groupings (item_code, roll_count, total_kg, price_per_kg, updated_at); PUT /api/prices/{code} updates price + updated_at and persists (re-GET confirms); PUT is 403 for warehouse (sales-only RBAC enforced). (b) GET /api/customers returns aggregate {name, orders_count, total_value, total_paid, outstanding, late_count, pending/partial/complete_ship, orders[]}. (c) Auto-add: POST /api/sales-orders with a brand-new customer name causes /customers to include that customer with the new order in orders[]. (d) POST /api/shipments {order_id, roll_codes:[subset]} still ships partial batches: batch_number 1→2, order shipment_status pending→partial_send→complete. (e) Regression: partial-kg sale still deducts weight_kg atomically and keeps roll status=in_stock. Frontend E2E: (1) Sales UI (sales@twintextil.co.id) — Price DB page (price-list-page + price-db-table) shows 6 rows with price-input-{code} + last-update + price-save-{code}; edited price COT-IVO=99999 saved and persisted after navigating away and back. (2) Customer DB (customers-page + customer-db-table) lists customers; customer-row-{name} click expands customer-orders-{name} with per-order payment/shipment badges. (3) Create Sales Order: #customer-suggestions datalist populated with 7 options; typing a NEW customer name and submitting created SO-1008 and it appeared in customer DB with 1 order (customer-row-TEST_UI_Iter13_… + customer-orders-…). (4) Price prefill: scanning an in-stock roll auto-fills form-line-price-0 with the item's DB price (65000); field remains editable. (5) Warehouse Outbound UI (warehouse@twintextil.co.id) — outbound-dialog: clicking an outbound-item-{code} row does NOT select it (Discan indicator stays absent, btn-save-shipment stays disabled), typing an invalid code shows toast and does NOT select; scanning a valid code selects it (Discan appears, save button enables) and Buat Surat Jalan submits the partial batch. Dialog header explicitly reads 'wajib scan, tidak bisa dicentang manual'.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "Sales / Create Sales Order — form-line-price-{i}",
+        "issue": "Input has `step=\"1000\"` (Sales.jsx L253) which triggers HTML5 form validation error 'Please enter a valid value. The two nearest valid values are 66000 and 67000.' whenever the recommended-price DB value (or a manually edited unit price) is NOT a whole thousand. Order submission is blocked with no visible toast — only the browser's default validity bubble. Since PUT /api/prices accepts arbitrary floats (e.g. 77777 or 66666.5), Sales can save such a price in Database Harga but then cannot submit any order that scans a roll of that item without editing the field to a multiple of 1000. Suggest step=\"1\" or step=\"any\" on form-line-price-{i}. Reproduction: Set price for COT-NVY to 77777 in Database Harga (Save succeeds, persists). Then Create Sales Order → scan COT-NVY roll → submit → nothing happens (browser bubble). Change price to 65000 → submits fine.",
+        "selector": "[data-testid=\"form-line-price-0\"]",
+        "priority": "HIGH"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration13_price_customer.py",
+    "/app/test_reports/pytest/iteration13.xml"
+  ],
+  "action_items": [
+    "Fix Sales.jsx form-line-price-{i} step attribute: change `step=\"1000\"` → `step=\"1\"` (or `step=\"any\"`) so orders can be submitted with any valid DB-recommended price. Same fix likely required on price-input-{item_code} in Database Harga if it also uses step=1000 (verified L588: `className=\"...w-40 font-mono\"` — please double-check step there too)."
+  ],
+  "critical_code_review_comments": [
+    "Sales.jsx L253: `<Input type=\"number\" min=\"0\" step=\"1000\" ...>` on form-line-price hard-caps unit price to multiples of 1000 via native validation; blocks submission whenever DB price is not a whole thousand. Real bug reachable from normal user flow (Sales sets recommended price in DB DB then loses ability to submit).",
+    "server.py L724-737 upsert_price: fabric_type/color derived from decode_item_code OR sample roll — if the item_code has never had a roll and can't be decoded, both fall through to empty strings. Consider 400 when the item_code is unknown to prevent creating orphan price rows with blank fabric_type/color.",
+    "server.py L743-779 list_customers: the aggregation loops every sales_order for every request; fine at seed scale (7 customers) but should be replaced by a Mongo $group aggregation as the collection grows. Also `late_count` compares payment_due_date string to today's ISO date string — depends on both being YYYY-MM-DD; OK today but fragile if timezone-aware ISO with time components ever enters.",
+    "AppContext.customers is fetched once at boot but NOT refreshed after createSalesOrder → the datalist won't show the just-created customer until page reload (works for the second order onward within the same tab, but not immediately). Consider appending new customer to context state inside createSalesOrder.",
+    "server.py now 1290 LOC (from 1179) — monolithic; split into routers (prices, customers) is now overdue.",
+    "Warehouse.jsx OutboundDialog rows: click still visually highlights via hover but has no onClick — good, scan-only enforced. However the checkbox icon (L455-457) is still shown even when unclickable which could confuse users into thinking it's clickable; consider replacing with a plain 'Pending scan' marker or greying it out until scanned."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration13_price_customer.py (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (7/7 pytest — prices GET/PUT + RBAC, customers aggregate, auto-add on SO create, partial-send shipments, partial-kg regression)",
+    "frontend": "~92% — price DB persistence + customer DB + customer autocomplete + auto-add + price prefill + outbound scan-only ALL working; only failure was the step=1000 form-validation bug on form-line-price-{i} which blocks submission of arbitrary DB prices"
+  },
+  "test_credentials": "sales@twintextil.co.id/Demo@2026, warehouse@twintextil.co.id/Demo@2026, owner@twintextil.co.id/Owner@2026",
+  "seed_data_creation": "Pytest fixture-created via API: TEST_Iter13_* customers on random rolls (partial 1kg). Playwright-created via UI: TEST_UI_Iter13_{ts} on COT-NVY 1kg @ 65000 IDR/kg (SO-1008); TEST_Iter13_Ship_* for partial-send scenarios. Set COT-IVO recommended price = 99999 for persistence test (please reseed if you want default 65000).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Iter13 regression suite: /app/backend/tests/test_iteration13_price_customer.py (7 tests, module-scoped auth fixtures). Reads REACT_APP_BACKEND_URL from /app/frontend/.env directly (KeyError if using os.environ in this container). New surface area: GET /api/prices (any role), PUT /api/prices/{item_code} (sales only, payload {price_per_kg: float}), GET /api/customers (any role, aggregated). Sidebar keys: nav-create-order, nav-orders, nav-price-list, nav-customers, nav-shipment-status, nav-pending-clients for Sales; nav-inbound, nav-stock, nav-outbound-shipments for Warehouse (NOT nav-outbound). Frontend testids verified: price-list-page, price-db-table, price-input-{code}, price-save-{code}, customers-page, customer-db-table, customer-row-{name}, customer-orders-{name}, customer-suggestions datalist, input-customer, input-sales-deadline, form-line-price-{i} (currently has step=1000 BUG). Outbound rows have NO onClick (scan-only enforced) — clicking outbound-item-{code} does nothing; only outbound-scan-input + outbound-scan-add selects.",
+  "rca of the issue": "Root cause of the step=1000 bug: Sales.jsx L253 sets `step=\"1000\"` on the form-line-price input. HTML5 validates step against min (default 0) so any value not in the set {0, 1000, 2000, ...} is rejected on submit with a native tooltip. Since PUT /api/prices persists any float (seed uses multiples of 1000 by coincidence — 45000, 55000, 62000, 65000), Sales can save a recommended price like 77777 but then can never scan-and-sell that item without manually rounding. Fix: change step to `\"1\"` (or `\"any\"`). No backend change needed."
+}

@@ -391,7 +391,7 @@ function OutboundDialog({ open, setOpen, order, shipments, onShip }) {
   const byCode = Object.fromEntries(items.map((it) => [it.roll_code, it]));
   const orderShipments = shipments.filter((s) => s.order_id === order.id).sort((a, b) => a.batch_number - b.batch_number);
 
-  const toggle = (code) => setSelected((s) => ({ ...s, [code]: !s[code] }));
+  const toggle = null;
   const onScan = (e) => {
     e?.preventDefault();
     const code = scan.trim().toUpperCase();
@@ -442,7 +442,7 @@ function OutboundDialog({ open, setOpen, order, shipments, onShip }) {
 
         <div className="border border-border" data-testid="outbound-roll-list">
           <div className="px-3 py-2 border-b border-border bg-accent/30 text-[10px] tracking-[0.22em] uppercase text-muted-foreground font-mono">
-            Roll di PO · centang untuk kirim
+            Roll di PO · SCAN QR untuk memilih (wajib scan, tidak bisa dicentang manual)
           </div>
           <ScrollArea className="max-h-[280px]">
             <ul className="divide-y divide-border">
@@ -450,8 +450,7 @@ function OutboundDialog({ open, setOpen, order, shipments, onShip }) {
                 const isSel = !!selected[it.roll_code];
                 return (
                   <li key={it.roll_code}
-                    className={`px-3 py-2 flex items-center gap-3 ${it.shipped ? "opacity-50" : "cursor-pointer hover:bg-accent/40"}`}
-                    onClick={() => !it.shipped && toggle(it.roll_code)}
+                    className={`px-3 py-2 flex items-center gap-3 ${it.shipped ? "opacity-50" : ""}`}
                     data-testid={`outbound-item-${it.roll_code}`}>
                     <div className={`w-5 h-5 border flex items-center justify-center shrink-0 ${isSel ? "bg-primary border-primary" : "border-border"}`}>
                       {isSel && <CheckCircle2 className="w-3.5 h-3.5 text-primary-foreground" />}
@@ -460,7 +459,9 @@ function OutboundDialog({ open, setOpen, order, shipments, onShip }) {
                       <div className="font-mono text-xs font-bold truncate">{it.roll_code}</div>
                       <div className="text-[11px] text-muted-foreground">{it.color} {it.fabric_type} · {it.kg} kg</div>
                     </div>
-                    {it.shipped && <span className="font-mono text-[10px] tracking-[0.18em] uppercase text-[hsl(var(--success))]">Shipped</span>}
+                    {it.shipped
+                      ? <span className="font-mono text-[10px] tracking-[0.18em] uppercase text-[hsl(var(--success))]">Shipped</span>
+                      : isSel && <span className="font-mono text-[10px] tracking-[0.18em] uppercase text-primary">Discan</span>}
                   </li>
                 );
               })}

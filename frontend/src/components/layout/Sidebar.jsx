@@ -4,7 +4,7 @@ import twinLogo from "../../assets/twin-logo.png";
 import {
   LayoutDashboard, Factory, Warehouse as WarehouseIcon, ShoppingCart,
   Receipt, Activity, Boxes, FileText, ClipboardList, BookOpenCheck, TrendingUp, Users,
-  ShoppingBag, Truck, CreditCard, HandCoins, ScanLine, PackageCheck, Package,
+  ShoppingBag, Truck, CreditCard, HandCoins, ScanLine, PackageCheck, Package, Tag, Contact,
 } from "lucide-react";
 
 const NAV = {
@@ -34,6 +34,8 @@ const NAV = {
   sales: [
     { key: "create-order", en: "Create Sales Order", id: "Buat Pesanan", icon: ShoppingCart },
     { key: "orders-list", en: "Sales Orders", id: "Daftar Pesanan", icon: FileText },
+    { key: "price-list", en: "Price Database", id: "Database Harga", icon: Tag },
+    { key: "customers", en: "Customer Database", id: "Database Pelanggan", icon: Contact },
     { key: "shipment-status", en: "Shipment Status", id: "Status Pengiriman", icon: Truck },
     { key: "sales-receivables", en: "Pending from Clients", id: "Piutang Pelanggan", icon: CreditCard },
   ],
