@@ -1,0 +1,49 @@
+{
+  "summary": "Iter14 — Full regression after backend split (server.py -> core.py + models.py + routers/{auth,users,items,production,warehouse,sales,purchasing,accounting,realtime,seed}) and SSE replacement of the 4s poll. Wrote /app/backend/tests/test_iteration14_refactor_sse.py — 33/33 pytest PASS covering: auth login/me/logout (+ bad password 401 + no-token 401), users list owner-only + last-owner delete-self protection, items/catalog=231 (7 fabrics x 33 colors), items/lookup known/unknown, items/types union, productions list + create (RBAC production-only, sales gets 403) + per-roll progress (partial_complete -> completed), rolls list/get, warehouse stock/inbound/scan-in (RBAC), sales /prices GET + /prices/{code} PUT sales-only (warehouse gets 403), /customers aggregate, /analytics/sales, sales-orders create with partial-kg deduction (roll stays in_stock, weight decremented atomically), sales payment PATCH with delta -> transactions insert, purchase-orders create + payment (RBAC purchasing-only), accounting/receivables + accounting/payables + /transactions, /events, /dashboard/kpi, shipments list, seed?force=false RBAC. SSE: GET /events/stream with missing token -> 401, bad token -> 401, valid owner token -> 200 text/event-stream + a factory_event line pushed within seconds of a POST /purchase-orders on another connection (payload JSON parsed and contained 'kind'). Frontend smoke on the external REACT_APP_BACKEND_URL: logged in as owner + all 5 demo roles (production, warehouse, sales, purchasing, accounting). Owner Control Room renders KPIs (Today's Revenue Rp 28.420.200, 344 rolls produced, 52 pending stock, 254 in stock, 5 pending orders), Live Factory Feed shows real-time events INCLUDING the TEST_SSE_Sup PO-2008 and TEST_Iter14_Refactor SO-1006 that the pytest run had just created — proving SSE is pushing mutations and the frontend refetches on factory_event. 'SOCKET STREAM' badge visible; header shows 'LIVE · TERSAMBUNG'. Per-role sidebar counts: production=3, warehouse=3, sales=7, purchasing=3, accounting=4, owner=7 (all role-scoped as expected). No JS runtime errors from AppContext / EventSource. Only console noise: 5 x HTTP 403 (non-owner roles pinging an owner-only resource on landing) — preexisting, not a regression.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "Non-owner role landing",
+        "issue": "5 x '403 Failed to load resource' console errors on production/warehouse/purchasing/accounting home. Likely a dashboard/context effect that fetches an owner-only endpoint (e.g. /api/users, /api/analytics/sales or /api/dashboard/kpi is fine) without role-guarding. Not blocking any flow but pollutes console. Consider guarding the fetch behind `if (user.roles.includes('owner'))` in AppContext.",
+        "affected_selectors": []
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration14_refactor_sse.py",
+    "/app/test_reports/pytest/iteration14.xml"
+  ],
+  "action_items": [
+    "OPTIONAL: In AppContext.jsx (or wherever the owner-only endpoints are called on boot), gate those fetches by role to eliminate the 5 x 403 console errors observed on non-owner landing pages.",
+    "OPTIONAL (carry-over from iter13): Sales.jsx form-line-price-{i} still has step=1000 — not re-verified this run but flagged again since Prices PUT accepts arbitrary floats."
+  ],
+  "critical_code_review_comments": [
+    "Refactor is clean: server.py is a thin ~107-line entry-point, all domain code lives in routers/*.py; the largest router is sales.py at 247 LOC (still comfortably below the 700-LOC file-split threshold). core.py holds cross-cutting helpers and the SSE publisher. Good separation.",
+    "routers/realtime.py — StreamingResponse with media_type='text/event-stream' + X-Accel-Buffering:no + Cache-Control:no-cache is correct for Kubernetes/Nginx ingress. Token is passed via query param (mandatory because EventSource can't set Authorization); user_from_token() validates it before subscribing — good. Keep-alive comment lines every 20 s prevent proxy timeout.",
+    "core.add_event still publishes to the SSE queue AND persists to db.factory_events — fan-out is correct (verified by the E2E test: mutation on one connection triggered a factory_event line on the SSE reader within ~200 ms).",
+    "routers/sales.py create_sales_order: compensating rollback (lines 61-68) restores weight_kg via $inc and re-sets status=in_stock only for rolls that were fully consumed. Correct on standalone Mongo (no txns).",
+    "routers/warehouse.py create_shipment: rolls that were somehow already in_stock=false are protected via `status: {$ne: 'in_stock'}` on the update — good.",
+    "routers/production.py update_production_progress rejects weight <= 0 and enforces total-not-exceeded — good input validation.",
+    "routers/items.py catalog is generated at request time (7*33=231 combos). Acceptable cost; could be cached at module load if it ever grows.",
+    "routers/accounting.py houses /events, /dashboard/kpi and /transactions as well — naming is slightly misleading (kpi/events are cross-cutting). Consider a separate routers/dashboard.py for future readability. Non-blocking.",
+    "routers/__init__.py is empty; importing via `from routers import auth, users, ...` in server.py works but relies on the sibling-module import layout. Not a bug, just note it means /app/backend must be on sys.path (supervisor runs uvicorn from /app/backend so it's fine).",
+    "routers/seed.py force=true wipes 10 collections but NOT 'users' — intentional (preserves demo accounts). Documented behavior; keep as-is.",
+    "SSE test observed the browser Live Factory Feed showing events from the pytest run seconds prior — proves EventSource + debounced refetchAll in AppContext.jsx is wired correctly."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration14_refactor_sse.py (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (33/33 pytest — auth, users RBAC, items catalog=231, production per-roll, warehouse scan-in, sales partial-kg + prices RBAC + customers agg + analytics, purchasing + payment, accounting receivables/payables/transactions/kpi/events, shipments, seed RBAC, SSE 401 x2 + valid stream + mutation push)",
+    "frontend": "100% (6/6 roles login clean, owner Control Room renders KPIs + Live Feed, SSE-driven refresh visually confirmed, no runtime errors; only cosmetic 403 console noise)"
+  },
+  "test_credentials": "owner@twintextil.co.id/Owner@2026 + production/warehouse/sales/purchasing/accounting@twintextil.co.id/Demo@2026 (all working post-refactor).",
+  "seed_data_creation": "Pytest fixture-created via API on the running seed: productions with fabric=Cotton color='HITAM 516' (item_code COT-HTM5), sales order for customer 'TEST_Iter14_Refactor' (1 kg partial-kg deduction on an in-stock roll @ 65000 IDR/kg), purchase orders 'TEST_Iter14_Sup' and 'TEST_SSE_Sup'. These artefacts are visible on the owner Live Factory Feed. Reseed with POST /api/seed?force=true as owner if a clean slate is desired.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Iter14 regression suite lives at /app/backend/tests/test_iteration14_refactor_sse.py — 33 tests, ~25 s runtime. Reads REACT_APP_BACKEND_URL directly from /app/frontend/.env (os.environ is not populated inside this pytest container). Covers every domain router post-split PLUS the SSE endpoint (three tests: 401 missing, 401 bad, 200 stream+mutation). SSE endpoint path is GET /api/events/stream?token=<JWT>. Keep-alive interval is 20 s; buffer size stays under 50 KB. Item catalog is 231 (7x33). Prod-line label is now 'Yarn Type' (dropdown: Sunson/DMC/SuperBTX/Unico/Jawa) but the API field is still `operator` (backwards-compatible). Default color for Production form is 'HITAM 516' -> item_code 'COT-HTM5' (last-word first-4 chars + digit). Non-owner roles show 5 console 403s on landing — cosmetic, not a regression.",
+  "rca of the issue": "No regressions found. Refactor preserved every endpoint's contract; SSE endpoint works exactly as specified (query-param JWT auth, text/event-stream, factory_event fan-out on every mutation via core.add_event -> publish_event -> subscriber queue). The only carry-over item (Sales.jsx step=1000) is documented in iter13 and unchanged by this refactor."
+}

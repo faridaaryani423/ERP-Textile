@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import { api } from "../lib/api";
 import { useAuth } from "./AuthContext";
+import { API } from "./AuthContext";
 
 const AppContext = createContext(null);
 
@@ -105,8 +106,25 @@ export function AppProvider({ children }) {
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    const t = setInterval(refetchAll, 4000);
-    return () => clearInterval(t);
+    // Real-time updates via Server-Sent Events; refetch on every backend mutation.
+    const token = localStorage.getItem("erp_token");
+    let debounce = null;
+    const scheduleRefetch = () => {
+      if (debounce) return;
+      debounce = setTimeout(() => { debounce = null; refetchAll(); }, 300);
+    };
+    let es = null;
+    if (token && typeof window !== "undefined" && "EventSource" in window) {
+      es = new EventSource(`${API}/events/stream?token=${encodeURIComponent(token)}`);
+      es.addEventListener("factory_event", scheduleRefetch);
+    }
+    // Safety-net poll (much lighter than before) in case SSE is unavailable.
+    const t = setInterval(refetchAll, 20000);
+    return () => {
+      if (debounce) clearTimeout(debounce);
+      if (es) es.close();
+      clearInterval(t);
+    };
   }, [isAuthenticated, refetchAll]);
 
   const createProduction = async (p) => { const r = await api.createProduction(p); await refetchAll(); return r; };
