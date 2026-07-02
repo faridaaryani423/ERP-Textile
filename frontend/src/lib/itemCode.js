@@ -4,8 +4,15 @@ export const FABRIC_CODES = {
   Linen: "LIN", Silk: "SLK", Denim: "DEN", Wool: "WOL",
 };
 export const COLOR_CODES = {
-  "Ivory White": "IVO", "Navy Blue": "NVY", "Emerald Green": "EMR",
-  "Charcoal": "CHC", "Burgundy": "BRG", "Indigo": "IDG", "Mustard": "MUS",
+  "HITAM 516": "HTM5", "MOCA 38": "MOC38", "MAROON": "MRN", "NEVY": "NEV",
+  "H. BOTOL": "HBTL", "UNGU MD": "UNGMD", "KUBUS": "KBS", "PUTIH 138": "PTH13",
+  "CREAM": "CRM", "PINK DUSTY 15": "PKD15", "ARMY": "ARM", "KUNING": "KNG",
+  "PINK BABY": "PKB", "MERAH CABE": "MRC", "DENIM NEW": "DNW", "LAZIO": "LZO",
+  "HIJAU MINT": "HJM", "H. MINT NEW": "HMNW", "CREAM NEW74": "CRN74", "TARO": "TRO",
+  "COKLAT KOPI": "CKK", "MERAH BATA": "MRB", "MAROON NEW": "MRNW", "ABU DENIM 40": "ABD40",
+  "BEIGIE 105": "BG105", "OLIVE": "OLV", "BURGUNDY 59": "BUR59", "POLRI 24": "PLR24",
+  "BIRU PERSIB": "BRP", "OLIVE NEW": "OLVN", "DARK GREY": "DKG", "FANTA": "FNT",
+  "NEVY TUA": "NVTU",
 };
 const FABRIC_BY_CODE = Object.fromEntries(Object.entries(FABRIC_CODES).map(([k, v]) => [v, k]));
 const COLOR_BY_CODE = Object.fromEntries(Object.entries(COLOR_CODES).map(([k, v]) => [v, k]));

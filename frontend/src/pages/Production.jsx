@@ -17,15 +17,15 @@ import { api } from "../lib/api";
 import { RollDetailDialog } from "./Warehouse";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
-const LINES = ["Line A", "Line B", "Line C"];
+const YARN_TYPES = ["Sunson", "DMC", "SuperBTX", "Unico", "Jawa"];
 
 export default function Production({ activeSection }) {
   const { productions, createProduction, updateProductionProgress } = useApp();
   const dr = useDateRange(7);
   const filteredProductions = dr.filter(productions, "created_at");
   const [form, setForm] = useState({
-    fabric_type: "Cotton", color: "Ivory White",
-    quantity_rolls: "", operator: "Line A",
+    fabric_type: "Cotton", color: "HITAM 516",
+    quantity_rolls: "", operator: "Sunson",
   });
   const [submitting, setSubmitting] = useState(false);
   const [progressItem, setProgressItem] = useState(null);
@@ -147,11 +147,11 @@ export default function Production({ activeSection }) {
                 onChange={(e) => setForm({ ...form, quantity_rolls: e.target.value })}
                 className="rounded-none border-border font-mono" data-testid="input-quantity" required />
             </Field>
-            <Field label="Production Line" sub="Lini Produksi">
+            <Field label="Yarn Type" sub="Jenis Benang">
               <Select value={form.operator} onValueChange={(v) => setForm({ ...form, operator: v })}>
-                <SelectTrigger className="rounded-none border-border" data-testid="select-line"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="rounded-none border-border" data-testid="select-yarn-type"><SelectValue /></SelectTrigger>
                 <SelectContent className="rounded-none">
-                  {LINES.map((l) => <SelectItem key={l} value={l} className="rounded-none">{l}</SelectItem>)}
+                  {YARN_TYPES.map((l) => <SelectItem key={l} value={l} className="rounded-none">{l}</SelectItem>)}
                 </SelectContent>
               </Select>
             </Field>
@@ -188,7 +188,7 @@ export default function Production({ activeSection }) {
             <table className="w-full text-sm" data-testid="active-production-table">
               <thead>
                 <tr className="border-b border-border bg-accent/30">
-                  <Th>Code</Th><Th>Fabric</Th><Th>Color</Th><Th>Rolls</Th><Th>Line</Th><Th>Started</Th><Th className="text-right">Action</Th>
+                  <Th>Code</Th><Th>Fabric</Th><Th>Color</Th><Th>Rolls</Th><Th>Benang</Th><Th>Started</Th><Th className="text-right">Action</Th>
                 </tr>
               </thead>
               <tbody>

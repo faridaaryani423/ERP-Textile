@@ -38,9 +38,15 @@ FABRIC_CODES = {
     "Linen":     "LIN", "Silk":      "SLK", "Denim":  "DEN", "Wool": "WOL",
 }
 COLOR_CODES = {
-    "Ivory White":    "IVO", "Navy Blue": "NVY", "Emerald Green": "EMR",
-    "Charcoal":       "CHC", "Burgundy":  "BRG", "Indigo":        "IDG",
-    "Mustard":        "MUS",
+    "HITAM 516": "HTM5", "MOCA 38": "MOC38", "MAROON": "MRN", "NEVY": "NEV",
+    "H. BOTOL": "HBTL", "UNGU MD": "UNGMD", "KUBUS": "KBS", "PUTIH 138": "PTH13",
+    "CREAM": "CRM", "PINK DUSTY 15": "PKD15", "ARMY": "ARM", "KUNING": "KNG",
+    "PINK BABY": "PKB", "MERAH CABE": "MRC", "DENIM NEW": "DNW", "LAZIO": "LZO",
+    "HIJAU MINT": "HJM", "H. MINT NEW": "HMNW", "CREAM NEW74": "CRN74", "TARO": "TRO",
+    "COKLAT KOPI": "CKK", "MERAH BATA": "MRB", "MAROON NEW": "MRNW", "ABU DENIM 40": "ABD40",
+    "BEIGIE 105": "BG105", "OLIVE": "OLV", "BURGUNDY 59": "BUR59", "POLRI 24": "PLR24",
+    "BIRU PERSIB": "BRP", "OLIVE NEW": "OLVN", "DARK GREY": "DKG", "FANTA": "FNT",
+    "NEVY TUA": "NVTU",
 }
 FABRIC_BY_CODE = {v: k for k, v in FABRIC_CODES.items()}
 COLOR_BY_CODE = {v: k for k, v in COLOR_CODES.items()}
@@ -186,7 +192,7 @@ class UserPublic(BaseModel):
 
 class ProductionCreate(BaseModel):
     fabric_type: str; color: str; quantity_rolls: int
-    operator: Optional[str] = "Line A"
+    operator: Optional[str] = "Sunson"
 
 class StockApprove(BaseModel):
     item_code: str
@@ -1075,14 +1081,14 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
             })
 
     # ---- Productions (active / partial / completed) with per-roll stock ----
-    # (fabric, color, qty, line, status, produced_count, received_count)
+    # (fabric, color, qty, yarn, status, produced_count, received_count)
     prods = [
-        ("Polyester", "Navy Blue",     120, "Line B", "active",           0,  0),
-        ("Cotton",    "Ivory White",    80, "Line A", "partial_complete", 10, 0),
-        ("Rayon",     "Emerald Green",  65, "Line C", "partial_complete", 20, 12),
-        ("Linen",     "Charcoal",       50, "Line A", "completed",        50, 48),
-        ("Denim",     "Indigo",         30, "Line B", "completed",        30, 0),
-        ("Cotton",    "Navy Blue",      40, "Line A", "completed",        40, 40),
+        ("Polyester", "NEVY",         120, "Sunson",   "active",           0,  0),
+        ("Cotton",    "PUTIH 138",     80, "DMC",      "partial_complete", 10, 0),
+        ("Rayon",     "HIJAU MINT",    65, "SuperBTX", "partial_complete", 20, 12),
+        ("Linen",     "DARK GREY",     50, "Unico",    "completed",        50, 48),
+        ("Denim",     "BIRU PERSIB",   30, "Jawa",     "completed",        30, 0),
+        ("Cotton",    "NEVY",          40, "Sunson",   "completed",        40, 40),
     ]
     for i, (f, col, qty, line, st, made, recv) in enumerate(prods):
         t1 = (base_time + timedelta(minutes=15 * i))
@@ -1111,17 +1117,17 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
         })
 
     # ---- Standalone in-stock rolls (no production trace) ----
-    in_stocks = [("Cotton", "Ivory White", 60), ("Silk", "Burgundy", 20),
-                 ("Polyester", "Navy Blue", 80), ("Cotton", "Navy Blue", 30)]
+    in_stocks = [("Cotton", "PUTIH 138", 60), ("Silk", "MAROON", 20),
+                 ("Polyester", "NEVY", 80), ("Cotton", "NEVY", 30)]
     for i, (f, c, q) in enumerate(in_stocks):
         t = (base_time + timedelta(hours=1, minutes=20 * i))
         await make_rolls(None, make_item_code(f, c), f, c, q, t, "in_stock", received_dt=t, start_n=1)
 
     # ---- Seed recommended prices per kg (by item code) ----
     seed_prices = [
-        ("Cotton", "Ivory White", 65000.0), ("Cotton", "Navy Blue", 68000.0),
-        ("Polyester", "Navy Blue", 55000.0), ("Silk", "Burgundy", 120000.0),
-        ("Rayon", "Emerald Green", 72000.0), ("Linen", "Charcoal", 90000.0),
+        ("Cotton", "PUTIH 138", 65000.0), ("Cotton", "NEVY", 68000.0),
+        ("Polyester", "NEVY", 55000.0), ("Silk", "MAROON", 120000.0),
+        ("Rayon", "HIJAU MINT", 72000.0), ("Linen", "DARK GREY", 90000.0),
     ]
     for f, c, p in seed_prices:
         await db.prices.insert_one({

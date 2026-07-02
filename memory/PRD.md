@@ -24,6 +24,13 @@ Build a modern, responsive ERP web app mockup for a textile manufacturing & reta
 - **Sales / Penjualan** — create sales orders, view orders ledger.
 - **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
 
+## Iteration 14 (2026-07) — Real color palette + Yarn Type replaces Production Line
+
+- **Color options replaced** with the client's real textile palette (33 colors): HITAM 516, MOCA 38, MAROON, NEVY, H. BOTOL, UNGU MD, KUBUS, PUTIH 138, CREAM, PINK DUSTY 15, ARMY, KUNING, PINK BABY, MERAH CABE, DENIM NEW, LAZIO, HIJAU MINT, H. MINT NEW, CREAM NEW74, TARO, COKLAT KOPI, MERAH BATA, MAROON NEW, ABU DENIM 40, BEIGIE 105, OLIVE, BURGUNDY 59, POLRI 24, BIRU PERSIB, OLIVE NEW, DARK GREY, FANTA, NEVY TUA. Each mapped to a unique alnum ≤5-char code (e.g. HITAM 516→HTM5, PUTIH 138→PTH13) in both `backend/server.py` `COLOR_CODES` and `frontend/src/lib/itemCode.js`. Item catalog now = 7 fabrics × 33 colors = 231 codes.
+- **"Production Line" → "Yarn Type / Jenis Benang"**: Production form Select now offers Sunson, DMC, SuperBTX, Unico, Jawa (`data-testid="select-yarn-type"`). Stored in existing `operator` field (no schema change); Active Production table column header renamed "Line"→"Benang". Defaults: color "HITAM 516", yarn "Sunson".
+- Seed data updated to use new colors + yarn types (force-reseeded). Verified via UI screenshot + backend curl (catalog=231, productions show new colors/yarn/codes). Also fixed a stray `)` syntax error at end of server.py.
+
+
 ## Iteration 13 (2026-07) — Price Database + Customer Database + Scan-only Outbound
 
 - **Price Database (Sales)**: `GET /prices` (union of in-stock item groups + saved prices), `PUT /prices/{item_code}` (sales-only). UI mirrors the in-stock table (Code, Item, Rolls, Total Kg) + editable **Harga/Kg** input, last-update timestamp, Save button at right. Scanning a roll in Create Order **auto-fills the recommended price/kg** (editable).
