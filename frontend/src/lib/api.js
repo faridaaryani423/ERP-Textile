@@ -18,6 +18,7 @@ export const api = {
   listPrices: () => http.get("/prices").then((r) => r.data),
   upsertPrice: (code, price_per_kg) => http.put(`/prices/${encodeURIComponent(code)}`, { price_per_kg }).then((r) => r.data),
   listCustomers: () => http.get("/customers").then((r) => r.data),
+  getSalesAnalytics: () => http.get("/analytics/sales").then((r) => r.data),
   // Item Codes
   itemCatalog: () => http.get("/items/catalog").then((r) => r.data),
   itemTypes: () => http.get("/items/types").then((r) => r.data),

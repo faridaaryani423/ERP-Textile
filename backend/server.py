@@ -779,6 +779,49 @@ async def list_customers(_u: dict = Depends(get_current_user)):
     return sorted(by_cust.values(), key=lambda x: (x.get("last_order_at") or ""), reverse=True)
 
 
+@api_router.get("/analytics/sales")
+async def sales_analytics(_u: dict = Depends(get_current_user)):
+    orders = await db.sales_orders.find({}, {"_id": 0}).to_list(3000)
+    now = datetime.now(timezone.utc)
+    # last 6 months buckets
+    months = []
+    for i in range(5, -1, -1):
+        m = (now.replace(day=1) - timedelta(days=1))
+        y, mm = now.year, now.month - i
+        while mm <= 0:
+            mm += 12; y -= 1
+        months.append((y, mm))
+    month_key = {f"{y}-{mm:02d}": {"month": datetime(y, mm, 1).strftime("%b %Y"), "kg": 0.0, "revenue": 0.0}
+                 for (y, mm) in months}
+    prod_kg, prod_rev, cust_val = {}, {}, {}
+    total_kg = total_rev = total_out = 0.0
+    for o in orders:
+        o = normalize_sales_order(o)
+        created = o.get("created_at", "")[:7]  # YYYY-MM
+        if created in month_key:
+            month_key[created]["kg"] = round(month_key[created]["kg"] + float(o.get("total_kg", 0)), 2)
+            month_key[created]["revenue"] = round(month_key[created]["revenue"] + float(o.get("total", 0)), 2)
+        total_kg += float(o.get("total_kg", 0))
+        total_rev += float(o.get("total", 0))
+        total_out += max(0.0, float(o.get("total", 0)) - float(o.get("amount_paid", 0)))
+        cust_val[o["customer"]] = round(cust_val.get(o["customer"], 0) + float(o.get("total", 0)), 2)
+        for it in o.get("items", []):
+            code = it.get("item_code", "?")
+            label = f"{it.get('color','')} {it.get('fabric_type','')} ({code})".strip()
+            prod_kg[label] = round(prod_kg.get(label, 0) + float(it.get("kg", 0)), 2)
+            prod_rev[label] = round(prod_rev.get(label, 0) + float(it.get("line_total", 0)), 2)
+    top_customers = sorted([{"name": k, "value": v} for k, v in cust_val.items()], key=lambda x: x["value"], reverse=True)[:5]
+    top_products = sorted([{"name": k, "kg": prod_kg[k], "revenue": prod_rev.get(k, 0)} for k in prod_kg],
+                          key=lambda x: x["kg"], reverse=True)[:6]
+    return {
+        "monthly": [month_key[f"{y}-{mm:02d}"] for (y, mm) in months],
+        "top_customers": top_customers,
+        "top_products": top_products,
+        "summary": {"orders": len(orders), "total_kg": round(total_kg, 2),
+                    "revenue": round(total_rev, 2), "outstanding": round(total_out, 2)},
+    }
+
+
 @api_router.patch("/sales-orders/{order_id}/payment")
 async def update_sales_payment(order_id: str, payload: PaymentUpdate, _u: dict = Depends(require_roles("sales"))):
     order = await db.sales_orders.find_one({"id": order_id}, {"_id": 0})

@@ -4,7 +4,7 @@ import twinLogo from "../../assets/twin-logo.png";
 import {
   LayoutDashboard, Factory, Warehouse as WarehouseIcon, ShoppingCart,
   Receipt, Activity, Boxes, FileText, ClipboardList, BookOpenCheck, TrendingUp, Users,
-  ShoppingBag, Truck, CreditCard, HandCoins, ScanLine, PackageCheck, Package, Tag, Contact,
+  ShoppingBag, Truck, CreditCard, HandCoins, ScanLine, PackageCheck, Package, Tag, Contact, BarChart3,
 } from "lucide-react";
 
 const NAV = {
@@ -14,6 +14,7 @@ const NAV = {
     { key: "overview-production", en: "Production Overview", id: "Tinjauan Produksi", icon: Factory },
     { key: "overview-warehouse", en: "Warehouse Overview", id: "Tinjauan Gudang", icon: WarehouseIcon },
     { key: "overview-finance", en: "Finance Overview", id: "Tinjauan Keuangan", icon: TrendingUp },
+    { key: "sales-analytics", en: "Sales Analytics", id: "Analitik Penjualan", icon: BarChart3 },
     { key: "users", en: "User Administration", id: "Administrasi Pengguna", icon: Users },
   ],
   production: [
@@ -36,6 +37,7 @@ const NAV = {
     { key: "orders-list", en: "Sales Orders", id: "Daftar Pesanan", icon: FileText },
     { key: "price-list", en: "Price Database", id: "Database Harga", icon: Tag },
     { key: "customers", en: "Customer Database", id: "Database Pelanggan", icon: Contact },
+    { key: "sales-analytics", en: "Sales Analytics", id: "Analitik Penjualan", icon: BarChart3 },
     { key: "shipment-status", en: "Shipment Status", id: "Status Pengiriman", icon: Truck },
     { key: "sales-receivables", en: "Pending from Clients", id: "Piutang Pelanggan", icon: CreditCard },
   ],
