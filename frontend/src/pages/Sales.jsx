@@ -1,69 +1,94 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useRef } from "react";
 import { useApp } from "../context/AppContext";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { Button } from "../components/ui/button";
 import { Label } from "../components/ui/label";
 import {
-  Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
-} from "../components/ui/select";
-import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "../components/ui/dialog";
 import { toast } from "sonner";
 import {
-  ShoppingCart, Loader2, Wallet, CalendarClock, CreditCard, Plus, X, Truck, FileDown, History, ChevronDown, ChevronRight,
+  ShoppingCart, Loader2, Wallet, CalendarClock, CreditCard, X, Truck, FileDown,
+  ChevronDown, ChevronRight, ScanLine, PackageCheck,
 } from "lucide-react";
 import { fmtIDR, paymentMeta, DeadlineBadge, StatusPill } from "../lib/payment.jsx";
-import { FABRICS, COLORS, makeItemCode } from "../lib/itemCode";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
+import { printSuratJalan, ShipmentStatusPill } from "./Warehouse";
 
 function defaultDeadline(d = 14) {
   const x = new Date(); x.setDate(x.getDate() + d);
   return x.toISOString().slice(0, 10);
 }
 
-const blankLine = () => ({ fabric_type: "Cotton", color: "Ivory White", quantity_rolls: "", unit_price: "" });
-
 export default function Sales({ activeSection }) {
-  const { salesOrders, shipments, createSalesOrder, updateSalesPayment } = useApp();
+  const { salesOrders, shipments, createSalesOrder, updateSalesPayment, getRoll } = useApp();
   const dr = useDateRange(7);
   const filteredOrders = dr.filter(salesOrders, "created_at");
-  const [form, setForm] = useState({ customer: "", payment_due_date: defaultDeadline(), items: [blankLine()] });
+
+  const [customer, setCustomer] = useState("");
+  const [deadline, setDeadline] = useState(defaultDeadline());
+  const [lines, setLines] = useState([]);
+  const [scan, setScan] = useState("");
+  const [looking, setLooking] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const scanRef = useRef(null);
 
   const previewTotal = useMemo(
-    () => form.items.reduce((a, l) => a + (parseFloat(l.unit_price || 0) * parseInt(l.quantity_rolls || 0, 10) || 0), 0),
-    [form.items]
+    () => lines.reduce((a, l) => a + (parseFloat(l.kg || 0) * parseFloat(l.unit_price || 0) || 0), 0),
+    [lines]
   );
+  const previewKg = useMemo(() => lines.reduce((a, l) => a + (parseFloat(l.kg || 0) || 0), 0), [lines]);
 
-  const addLine = () => setForm((f) => ({ ...f, items: [...f.items, blankLine()] }));
-  const removeLine = (i) => setForm((f) => ({ ...f, items: f.items.filter((_, idx) => idx !== i) }));
-  const setLine = (i, patch) => setForm((f) => ({ ...f, items: f.items.map((l, idx) => idx === i ? { ...l, ...patch } : l) }));
+  const addRoll = async (e) => {
+    e?.preventDefault();
+    const code = scan.trim().toUpperCase();
+    if (!code) return;
+    if (lines.some((l) => l.roll_code === code)) { toast.warning("Roll sudah discan"); setScan(""); return; }
+    setLooking(true);
+    try {
+      const roll = await getRoll(code);
+      if (roll.status !== "in_stock") {
+        toast.error(`Roll tidak tersedia (status: ${roll.status})`);
+        setScan(""); return;
+      }
+      const lastPrice = lines.length ? lines[lines.length - 1].unit_price : "";
+      setLines((ls) => [...ls, {
+        roll_code: roll.roll_code, item_code: roll.item_code,
+        fabric_type: roll.fabric_type, color: roll.color,
+        roll_weight_kg: roll.weight_kg, kg: String(roll.weight_kg), unit_price: lastPrice,
+      }]);
+      setScan("");
+      toast.success(`+ ${roll.roll_code} · ${roll.weight_kg} kg`);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Roll tidak dikenal");
+    } finally { setLooking(false); scanRef.current?.focus(); }
+  };
+
+  const setLine = (i, patch) => setLines((ls) => ls.map((l, idx) => idx === i ? { ...l, ...patch } : l));
+  const removeLine = (i) => setLines((ls) => ls.filter((_, idx) => idx !== i));
 
   const onSubmit = async (e) => {
     e.preventDefault();
-    if (!form.customer.trim()) return toast.error("Customer name required");
-    if (!form.payment_due_date) return toast.error("Payment deadline required");
+    if (!customer.trim()) return toast.error("Nama customer wajib diisi");
+    if (!deadline) return toast.error("Batas pembayaran wajib diisi");
+    if (lines.length === 0) return toast.error("Scan minimal satu roll");
     const items = [];
-    for (const l of form.items) {
-      const qty = parseInt(l.quantity_rolls, 10);
+    for (const l of lines) {
+      const kg = parseFloat(l.kg);
       const price = parseFloat(l.unit_price);
-      if (!qty || qty <= 0) return toast.error("Each line needs a quantity > 0");
-      if (!price || price <= 0) return toast.error("Each line needs a unit price > 0");
-      items.push({
-        item_code: makeItemCode(l.fabric_type, l.color),
-        fabric_type: l.fabric_type, color: l.color,
-        quantity_rolls: qty, unit_price: price,
-      });
+      if (!kg || kg <= 0) return toast.error(`Roll ${l.roll_code}: kg harus > 0`);
+      if (kg > l.roll_weight_kg + 1e-6) return toast.error(`Roll ${l.roll_code}: kg tidak boleh melebihi ${l.roll_weight_kg} kg`);
+      if (!price || price <= 0) return toast.error(`Roll ${l.roll_code}: harga per kg harus > 0`);
+      items.push({ roll_code: l.roll_code, kg, unit_price: price });
     }
     setSubmitting(true);
     try {
-      await createSalesOrder({ customer: form.customer, payment_due_date: form.payment_due_date, items });
-      toast.success(`Sales order created for ${form.customer}`);
-      setForm({ customer: "", payment_due_date: defaultDeadline(), items: [blankLine()] });
-    } catch (_e) {
-      toast.error("Failed to create sales order");
+      await createSalesOrder({ customer, payment_due_date: deadline, items });
+      toast.success(`Sales order dibuat untuk ${customer}`);
+      setCustomer(""); setDeadline(defaultDeadline()); setLines([]);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Gagal membuat sales order");
     } finally { setSubmitting(false); }
   };
 
@@ -77,14 +102,14 @@ export default function Sales({ activeSection }) {
     e.preventDefault();
     if (!payOrder) return;
     const amt = parseFloat(payAmount);
-    if (Number.isNaN(amt) || amt < 0) return toast.error("Enter a valid amount");
-    if (amt < (payOrder.amount_paid || 0)) return toast.error("Cannot reduce a payment");
+    if (Number.isNaN(amt) || amt < 0) return toast.error("Masukkan jumlah valid");
+    if (amt < (payOrder.amount_paid || 0)) return toast.error("Tidak bisa mengurangi pembayaran");
     setPaySubmitting(true);
     try {
       await updateSalesPayment(payOrder.id, amt);
-      toast.success(`Payment updated for ${payOrder.order_number}`);
+      toast.success(`Pembayaran diperbarui untuk ${payOrder.order_number}`);
       setPayOpen(false);
-    } catch (err) { toast.error(err?.response?.data?.detail || "Failed"); }
+    } catch (err) { toast.error(err?.response?.data?.detail || "Gagal"); }
     finally { setPaySubmitting(false); }
   };
 
@@ -116,7 +141,7 @@ export default function Sales({ activeSection }) {
 
   return (
     <div data-testid="sales-page">
-      <PageHeader title="SALES DESK" sub="Meja Penjualan · Multi-Line Orders · Payments" />
+      <PageHeader title="SALES DESK" sub="Meja Penjualan · Scan Roll · Harga per Kg" />
 
       {(activeSection === "create-order" || !activeSection) && (
         <Card className="rounded-none border-border mb-8" data-testid="sales-form-card">
@@ -124,26 +149,24 @@ export default function Sales({ activeSection }) {
             <ShoppingCart className="w-4 h-4 text-primary" />
             <div>
               <div className="font-display font-bold tracking-tight">Create Sales Order</div>
-              <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">Buat Pesanan · Bisa banyak baris barang</div>
+              <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">Scan QR roll · jual per kg</div>
             </div>
           </div>
           <form onSubmit={onSubmit} className="p-6 space-y-5" data-testid="sales-form">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <Field label="Customer" sub="Pelanggan">
-                <Input placeholder="e.g. PT Bumi Tekstil" value={form.customer}
-                  onChange={(e) => setForm({ ...form, customer: e.target.value })}
+                <Input placeholder="e.g. PT Bumi Tekstil" value={customer}
+                  onChange={(e) => setCustomer(e.target.value)}
                   className="rounded-none border-border" data-testid="input-customer" />
               </Field>
               <Field label="Payment Deadline" sub="Batas Pembayaran">
-                <Input type="date" value={form.payment_due_date}
-                  onChange={(e) => setForm({ ...form, payment_due_date: e.target.value })}
-                  className="rounded-none border-border font-mono"
-                  data-testid="input-sales-deadline" required />
+                <Input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)}
+                  className="rounded-none border-border font-mono" data-testid="input-sales-deadline" required />
               </Field>
               <div className="flex flex-col gap-1.5">
                 <Label className="font-semibold text-sm flex flex-col leading-tight gap-0">
                   <span>Order Total</span>
-                  <span className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-normal">Total Pesanan</span>
+                  <span className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-normal">{previewKg.toFixed(2)} kg</span>
                 </Label>
                 <div className="h-10 px-3 flex items-center border border-border bg-accent/40 font-mono text-base font-semibold" data-testid="sales-preview-total">
                   {fmtIDR(previewTotal)}
@@ -151,68 +174,66 @@ export default function Sales({ activeSection }) {
               </div>
             </div>
 
-            <div className="border border-border">
-              <div className="px-3 py-2 border-b border-border bg-accent/30 flex items-center justify-between gap-2">
-                <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground font-mono">
-                  Line Items · {form.items.length} line(s)
+            {/* Scan roll */}
+            <div className="flex flex-col sm:flex-row gap-3 items-end">
+              <div className="flex flex-col gap-1.5 flex-1 w-full">
+                <Label className="font-semibold text-sm">Scan / Ketik Kode QR Roll <span className="text-muted-foreground font-normal">(hanya stok tersedia)</span></Label>
+                <div className="relative">
+                  <ScanLine className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <Input ref={scanRef} value={scan} onChange={(e) => setScan(e.target.value.toUpperCase())}
+                    onKeyDown={(e) => { if (e.key === "Enter") addRoll(e); }}
+                    placeholder="mis. COT-IVO-202606251030-03" autoComplete="off" spellCheck={false}
+                    className="rounded-none border-border h-11 pl-9 font-mono uppercase tracking-wider" data-testid="sales-scan-input" />
                 </div>
-                <Button type="button" size="sm" variant="outline" className="rounded-none border-border h-7"
-                  onClick={addLine} data-testid="btn-add-line">
-                  <Plus className="w-3.5 h-3.5 mr-1" /> Add Line
-                </Button>
+              </div>
+              <Button type="button" onClick={addRoll} disabled={looking || !scan.trim()}
+                className="rounded-none bg-secondary hover:bg-secondary/85 text-secondary-foreground h-11 px-6" data-testid="sales-scan-add">
+                {looking ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <PackageCheck className="w-4 h-4 mr-2" />}
+                Tambah Roll
+              </Button>
+            </div>
+
+            <div className="border border-border">
+              <div className="px-3 py-2 border-b border-border bg-accent/30 text-[10px] tracking-[0.22em] uppercase text-muted-foreground font-mono">
+                Rolls Terjual · {lines.length} roll
               </div>
               <div className="divide-y divide-border" data-testid="sales-form-lines">
-                {form.items.map((l, i) => {
-                  const code = makeItemCode(l.fabric_type, l.color);
-                  const lineTotal = (parseFloat(l.unit_price || 0) * parseInt(l.quantity_rolls || 0, 10)) || 0;
+                {lines.length === 0 && (
+                  <div className="p-6 text-center text-sm text-muted-foreground">Belum ada roll. Scan QR di atas.</div>
+                )}
+                {lines.map((l, i) => {
+                  const lineTotal = (parseFloat(l.kg || 0) * parseFloat(l.unit_price || 0)) || 0;
+                  const over = parseFloat(l.kg || 0) > l.roll_weight_kg + 1e-6;
                   return (
-                    <div key={i} className="p-3 grid grid-cols-1 md:grid-cols-[100px_1fr_1fr_120px_140px_140px_40px] gap-3 items-end" data-testid={`form-line-${i}`}>
+                    <div key={l.roll_code} className="p-3 grid grid-cols-1 md:grid-cols-[1fr_1fr_120px_150px_150px_40px] gap-3 items-end" data-testid={`form-line-${i}`}>
                       <div className="flex flex-col gap-1">
-                        <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Code</Label>
-                        <div className="h-9 px-2 border border-border bg-accent/40 font-mono font-bold text-sm flex items-center" data-testid={`form-line-code-${i}`}>{code}</div>
+                        <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Roll Code</Label>
+                        <div className="h-9 px-2 border border-border bg-accent/40 font-mono font-bold text-xs flex items-center truncate" data-testid={`form-line-code-${i}`}>{l.roll_code}</div>
                       </div>
                       <div className="flex flex-col gap-1">
-                        <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Fabric</Label>
-                        <Select value={l.fabric_type} onValueChange={(v) => setLine(i, { fabric_type: v })}>
-                          <SelectTrigger className="rounded-none border-border h-9" data-testid={`form-line-fabric-${i}`}><SelectValue /></SelectTrigger>
-                          <SelectContent className="rounded-none">
-                            {FABRICS.map((f) => <SelectItem key={f} value={f} className="rounded-none">{f}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
+                        <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Item</Label>
+                        <div className="h-9 px-2 border border-border bg-accent/20 text-sm flex items-center">{l.color} {l.fabric_type}</div>
                       </div>
                       <div className="flex flex-col gap-1">
-                        <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Color</Label>
-                        <Select value={l.color} onValueChange={(v) => setLine(i, { color: v })}>
-                          <SelectTrigger className="rounded-none border-border h-9" data-testid={`form-line-color-${i}`}><SelectValue /></SelectTrigger>
-                          <SelectContent className="rounded-none">
-                            {COLORS.map((c) => <SelectItem key={c} value={c} className="rounded-none">{c}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
+                        <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Kg (max {l.roll_weight_kg})</Label>
+                        <Input type="number" step="0.01" min="0" max={l.roll_weight_kg} value={l.kg}
+                          onChange={(e) => setLine(i, { kg: e.target.value })}
+                          className={`rounded-none h-9 font-mono ${over ? "border-primary" : "border-border"}`}
+                          data-testid={`form-line-kg-${i}`} />
                       </div>
                       <div className="flex flex-col gap-1">
-                        <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Qty (rolls)</Label>
-                        <Input type="number" min="1" value={l.quantity_rolls}
-                          onChange={(e) => setLine(i, { quantity_rolls: e.target.value })}
-                          className="rounded-none border-border h-9 font-mono"
-                          data-testid={`form-line-qty-${i}`} />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Unit Price (IDR)</Label>
+                        <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Harga / Kg (IDR)</Label>
                         <Input type="number" min="0" step="1000" value={l.unit_price}
                           onChange={(e) => setLine(i, { unit_price: e.target.value })}
-                          className="rounded-none border-border h-9 font-mono"
-                          data-testid={`form-line-price-${i}`} />
+                          className="rounded-none border-border h-9 font-mono" data-testid={`form-line-price-${i}`} />
                       </div>
                       <div className="flex flex-col gap-1">
-                        <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Line Total</Label>
-                        <div className="h-9 px-2 border border-border bg-accent/30 font-mono text-sm font-semibold flex items-center" data-testid={`form-line-total-${i}`}>
-                          {fmtIDR(lineTotal)}
-                        </div>
+                        <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Subtotal</Label>
+                        <div className="h-9 px-2 border border-border bg-accent/30 font-mono text-sm font-semibold flex items-center" data-testid={`form-line-total-${i}`}>{fmtIDR(lineTotal)}</div>
                       </div>
                       <div className="flex items-end justify-end">
                         <Button type="button" size="icon" variant="outline" className="rounded-none border-border h-9 w-9"
-                          onClick={() => removeLine(i)} disabled={form.items.length === 1}
-                          data-testid={`btn-remove-line-${i}`}>
+                          onClick={() => removeLine(i)} data-testid={`btn-remove-line-${i}`}>
                           <X className="w-3.5 h-3.5" />
                         </Button>
                       </div>
@@ -223,9 +244,8 @@ export default function Sales({ activeSection }) {
             </div>
 
             <div className="flex justify-end">
-              <Button type="submit" disabled={submitting}
-                className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground px-8 h-11 font-semibold"
-                data-testid="btn-create-order">
+              <Button type="submit" disabled={submitting || lines.length === 0}
+                className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground px-8 h-11 font-semibold" data-testid="btn-create-order">
                 {submitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 Submit Order
               </Button>
@@ -243,7 +263,7 @@ export default function Sales({ activeSection }) {
             </div>
           </div>
           <span className="font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground flex items-center gap-2">
-            <CalendarClock className="w-3.5 h-3.5" /> Click row to expand line items
+            <CalendarClock className="w-3.5 h-3.5" /> Click row to expand rolls
           </span>
         </div>
         <div className="px-6 pt-4">
@@ -265,7 +285,7 @@ function SalesOrderList({ orders, onPay }) {
       <table className="w-full text-sm" data-testid="sales-orders-table">
         <thead>
           <tr className="border-b border-border bg-accent/30">
-            <Th></Th><Th>Order #</Th><Th>Customer</Th><Th>Lines</Th><Th>Total</Th><Th>Paid</Th><Th>Outstanding</Th><Th>Deadline</Th><Th>Time Left</Th><Th>Pay</Th><Th>Ship</Th><Th className="text-right">Action</Th>
+            <Th></Th><Th>Order #</Th><Th>Customer</Th><Th>Rolls</Th><Th>Kg</Th><Th>Total</Th><Th>Paid</Th><Th>Outstanding</Th><Th>Deadline</Th><Th>Pay</Th><Th>Ship</Th><Th className="text-right">Action</Th>
           </tr>
         </thead>
         <tbody>
@@ -278,17 +298,15 @@ function SalesOrderList({ orders, onPay }) {
             return (
               <React.Fragment key={o.id}>
                 <tr className="border-b border-border hover:bg-accent/40 cursor-pointer" onClick={() => toggle(o.id)} data-testid={`order-row-${o.order_number}`}>
-                  <Td>
-                    {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                  </Td>
+                  <Td>{isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}</Td>
                   <Td mono className="font-semibold">{o.order_number}</Td>
                   <Td>{o.customer}</Td>
-                  <Td mono>{o.items.length}</Td>
+                  <Td mono>{o.total_rolls}</Td>
+                  <Td mono>{(o.total_kg ?? 0)} kg</Td>
                   <Td mono className="font-semibold">{fmtIDR(o.total)}</Td>
                   <Td mono className="text-[hsl(var(--success))]">{fmtIDR(o.amount_paid || 0)}</Td>
                   <Td mono className={meta.outstanding > 0 ? "text-primary font-semibold" : "text-muted-foreground"}>{fmtIDR(meta.outstanding)}</Td>
                   <Td mono className="text-xs text-muted-foreground">{o.payment_due_date || "—"}</Td>
-                  <Td><DeadlineBadge meta={meta} /></Td>
                   <Td><StatusPill status={o.status} /></Td>
                   <Td><ShipmentStatusPill status={o.shipment_status} /></Td>
                   <Td className="text-right">
@@ -296,8 +314,7 @@ function SalesOrderList({ orders, onPay }) {
                       <span className="text-[10px] font-mono text-muted-foreground tracking-[0.18em] uppercase">Cleared</span>
                     ) : (
                       <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); onPay(o); }}
-                        className="rounded-none border-border h-8"
-                        data-testid={`btn-update-payment-${o.order_number}`}>
+                        className="rounded-none border-border h-8" data-testid={`btn-update-payment-${o.order_number}`}>
                         <Wallet className="w-3.5 h-3.5 mr-1.5" /> Update Payment
                       </Button>
                     )}
@@ -306,27 +323,27 @@ function SalesOrderList({ orders, onPay }) {
                 {isOpen && (
                   <tr className="border-b border-border bg-accent/20">
                     <td colSpan={12} className="px-6 py-4">
-                      <div className="font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground mb-2">Line Items</div>
+                      <div className="font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground mb-2">Rolls · Detail Kg</div>
                       <table className="w-full text-xs" data-testid={`order-lines-${o.order_number}`}>
                         <thead>
                           <tr className="text-muted-foreground font-mono">
-                            <th className="text-left py-1">Code</th>
+                            <th className="text-left py-1">Roll Code</th>
                             <th className="text-left py-1">Item</th>
-                            <th className="text-right py-1">Qty</th>
-                            <th className="text-right py-1">Shipped</th>
-                            <th className="text-right py-1">Unit Price</th>
+                            <th className="text-right py-1">Kg</th>
+                            <th className="text-right py-1">Harga/Kg</th>
                             <th className="text-right py-1">Subtotal</th>
+                            <th className="text-right py-1">Shipped</th>
                           </tr>
                         </thead>
                         <tbody>
                           {o.items.map((it, i) => (
                             <tr key={i} className="border-t border-border/60">
-                              <td className="py-1 font-mono font-bold">{it.item_code}</td>
+                              <td className="py-1 font-mono font-bold">{it.roll_code || it.item_code}</td>
                               <td className="py-1">{it.color} {it.fabric_type}</td>
-                              <td className="py-1 text-right font-mono">{it.quantity_rolls}</td>
-                              <td className="py-1 text-right font-mono">{it.shipped_rolls || 0}</td>
+                              <td className="py-1 text-right font-mono">{it.kg}</td>
                               <td className="py-1 text-right font-mono">{fmtIDR(it.unit_price)}</td>
-                              <td className="py-1 text-right font-mono">{fmtIDR(it.unit_price * it.quantity_rolls)}</td>
+                              <td className="py-1 text-right font-mono">{fmtIDR(it.line_total ?? (it.kg * it.unit_price))}</td>
+                              <td className="py-1 text-right font-mono">{it.shipped ? "✓" : "—"}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -368,7 +385,7 @@ function ShipmentStatusView({ orders, shipments }) {
           <table className="w-full text-sm" data-testid={`ship-table-${sec.key}`}>
             <thead>
               <tr className="border-b border-border bg-accent/30">
-                <Th>Order #</Th><Th>Customer</Th><Th>Lines</Th><Th>Total Rolls</Th><Th>Shipped</Th><Th className="text-right">Surat Jalan</Th>
+                <Th>Order #</Th><Th>Customer</Th><Th>Rolls</Th><Th>Shipped</Th><Th>Kg</Th><Th className="text-right">Surat Jalan</Th>
               </tr>
             </thead>
             <tbody>
@@ -381,16 +398,15 @@ function ShipmentStatusView({ orders, shipments }) {
                   <tr key={o.id} className="border-b border-border last:border-0">
                     <Td mono className="font-bold">{o.order_number}</Td>
                     <Td>{o.customer}</Td>
-                    <Td mono>{o.items.length}</Td>
                     <Td mono>{o.total_rolls}</Td>
                     <Td mono className="text-[hsl(var(--success))]">{o.total_shipped}</Td>
+                    <Td mono>{(o.total_kg ?? 0)} kg</Td>
                     <Td className="text-right">
                       <div className="flex justify-end gap-1 flex-wrap">
                         {orderShipments.length === 0 && <span className="text-[10px] font-mono text-muted-foreground tracking-[0.18em] uppercase">—</span>}
                         {orderShipments.map((s) => (
                           <Button key={s.id} size="sm" variant="outline" className="rounded-none border-border h-7"
-                            onClick={() => printSuratJalan(s, o)}
-                            data-testid={`btn-sj-${s.surat_jalan_no}`}>
+                            onClick={() => printSuratJalan(s, o)} data-testid={`btn-sj-${s.surat_jalan_no}`}>
                             <FileDown className="w-3 h-3 mr-1" /> {s.surat_jalan_no}
                           </Button>
                         ))}
@@ -405,36 +421,6 @@ function ShipmentStatusView({ orders, shipments }) {
       ))}
     </div>
   );
-}
-
-function ShipmentStatusPill({ status }) {
-  const map = {
-    pending:      { txt: "Pending",       cls: "border-[hsl(var(--warning))] text-[hsl(var(--warning))]" },
-    partial_send: { txt: "Partial Send",  cls: "border-secondary text-secondary" },
-    complete:     { txt: "Complete",      cls: "border-[hsl(var(--success))] text-[hsl(var(--success))]" },
-  };
-  const m = map[status] || { txt: status || "—", cls: "border-border text-muted-foreground" };
-  return <span className={`inline-flex items-center px-2 py-0.5 border ${m.cls} font-mono text-[10px] tracking-[0.18em] uppercase`}>{m.txt}</span>;
-}
-
-function printSuratJalan(s, o) {
-  const w = window.open("", "_blank", "width=900,height=1000");
-  if (!w) return;
-  const rows = s.items.map((it, i) => `
-    <tr><td>${i + 1}</td><td class="mono"><b>${it.item_code}</b></td><td>${it.color} ${it.fabric_type}</td>
-    <td class="num">${it.quantity_rolls}</td><td>rolls</td></tr>`).join("");
-  const total = s.items.reduce((a, b) => a + b.quantity_rolls, 0);
-  w.document.write(`<!DOCTYPE html><html><head><title>${s.surat_jalan_no}</title>
-    <style>body{font-family:'Helvetica Neue',Arial,sans-serif;padding:28px;color:#111}.header{display:flex;justify-content:space-between;border-bottom:2px solid #111;padding-bottom:12px}.brand{font-weight:900;letter-spacing:-0.04em;font-size:28px}.meta{font-family:'Courier New',monospace;font-size:11px;text-transform:uppercase;letter-spacing:0.18em;color:#444;text-align:right}h2{font-weight:900;font-size:32px;margin:18px 0 6px}.sub{font-family:'Courier New',monospace;font-size:11px;text-transform:uppercase;letter-spacing:0.22em;color:#666}.info{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px;border-top:1px solid #ddd;border-bottom:1px solid #ddd;padding:12px 0}.info b{display:block;font-size:10px;letter-spacing:0.22em;text-transform:uppercase;color:#666;margin-bottom:4px}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{padding:10px 8px;border-bottom:1px solid #ddd;text-align:left}th{background:#f5f5f5;font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#444}.mono{font-family:'Courier New',monospace}.num{font-family:'Courier New',monospace;text-align:right;font-weight:bold}.total{display:flex;justify-content:flex-end;gap:24px;margin-top:6px;font-family:'Courier New',monospace}.sigs{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:60px;text-align:center;font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#444}.sigline{border-top:1px solid #111;padding-top:6px;margin-top:60px}@media print{.noprint{display:none}}</style></head><body>
-    <div class="header"><div><div class="brand">TWIN TEXTIL</div><div class="sub">CV TWIN TEXTIL</div></div><div class="meta">${new Date().toLocaleString("en-GB")}<br/>${s.surat_jalan_no}</div></div>
-    <h2>SURAT JALAN</h2><div class="sub">Delivery Note · Batch #${s.batch_number}</div>
-    <div class="info"><div><b>Customer</b>${s.customer}</div><div><b>Sales Order</b>${s.order_number}</div><div><b>Surat Jalan</b>${s.surat_jalan_no}</div><div><b>Date</b>${new Date(s.created_at).toLocaleDateString("en-GB", { dateStyle: "long" })}</div></div>
-    <table><thead><tr><th>#</th><th>Item Code</th><th>Description</th><th>Qty</th><th>Unit</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="total"><span>TOTAL</span> <span><b>${total}</b> rolls</span></div>
-    <div class="sigs"><div class="sigline">Issued By · Warehouse</div><div class="sigline">Driver</div><div class="sigline">Received By</div></div>
-    <button class="noprint" onclick="window.print()" style="margin-top:30px;padding:10px 20px;font-weight:700;">Print Surat Jalan</button>
-    <script>setTimeout(()=>window.print(),400);</script></body></html>`);
-  w.document.close();
 }
 
 function PayDialog({ open, setOpen, order, amount, setAmount, submitting, onSubmit }) {
@@ -552,5 +538,3 @@ function PageHeader({ title, sub }) {
     </div>
   );
 }
-
-export { History };

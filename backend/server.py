@@ -212,9 +212,14 @@ class SalesOrderLine(BaseModel):
     quantity_rolls: int = Field(gt=0)
     unit_price: float = Field(gt=0)
 
+class SalesItemScan(BaseModel):
+    roll_code: str
+    kg: float = Field(gt=0)          # sold kg (<= roll weight)
+    unit_price: float = Field(gt=0)  # price per kg
+
 class SalesOrderCreate(BaseModel):
     customer: str
-    items: List[SalesOrderLine] = Field(min_length=1)
+    items: List[SalesItemScan] = Field(min_length=1)
     payment_due_date: Optional[str] = None
 
 class PaymentUpdate(BaseModel):
@@ -228,13 +233,8 @@ class PurchaseOrderCreate(BaseModel):
     unit_price: float = Field(gt=0)
     payment_due_date: Optional[str] = None
 
-class ShipmentLine(BaseModel):
-    item_code: str
-    quantity_rolls: int = Field(gt=0)
-
 class ShipmentCreate(BaseModel):
     order_id: str
-    items: List[ShipmentLine] = Field(min_length=1)
 
 
 def derive_status(amount_paid: float, total: float) -> str:
@@ -244,40 +244,25 @@ def derive_status(amount_paid: float, total: float) -> str:
 
 
 def normalize_sales_order(doc: dict) -> dict:
-    """Normalize legacy single-line sales orders to multi-line shape."""
+    """Normalize roll-based sales orders (each item = one scanned roll sold by kg)."""
     if not doc: return doc
     if "_id" in doc: doc.pop("_id", None)
-    # Build items array if missing
-    if "items" not in doc or not doc.get("items"):
-        item = {
-            "item_code": make_item_code(doc.get("fabric_type", "Cotton"), doc.get("color", "Ivory White")),
-            "fabric_type": doc.get("fabric_type", "Cotton"),
-            "color": doc.get("color", "Ivory White"),
-            "quantity_rolls": int(doc.get("quantity_rolls", 0)),
-            "unit_price": float(doc.get("unit_price", 0)),
-            "shipped_rolls": 0,
-        }
-        doc["items"] = [item]
-    else:
-        for it in doc["items"]:
-            it.setdefault("item_code", make_item_code(it.get("fabric_type", "Cotton"), it.get("color", "Ivory White")))
-            it.setdefault("shipped_rolls", 0)
-    # Compute totals
-    total_qty = sum(int(it["quantity_rolls"]) for it in doc["items"])
-    total_shipped = sum(int(it.get("shipped_rolls", 0)) for it in doc["items"])
-    doc["total_rolls"] = total_qty
-    doc["total_shipped"] = total_shipped
-    # Derive shipment status
-    if total_shipped >= total_qty and total_qty > 0:
+    for it in doc.get("items", []):
+        it.setdefault("shipped", False)
+        it.setdefault("kg", 0.0)
+        it.setdefault("line_total", round(float(it.get("kg", 0)) * float(it.get("unit_price", 0)), 2))
+    items = doc.get("items", [])
+    doc["total_rolls"] = len(items)
+    doc["total_shipped"] = sum(1 for it in items if it.get("shipped"))
+    doc["total_kg"] = round(sum(float(it.get("kg", 0)) for it in items), 2)
+    if doc["total_shipped"] >= doc["total_rolls"] and doc["total_rolls"] > 0:
         doc["shipment_status"] = "complete"
-    elif total_shipped > 0:
+    elif doc["total_shipped"] > 0:
         doc["shipment_status"] = "partial_send"
     else:
         doc["shipment_status"] = "pending"
-    # Backfill payment fields
-    doc.setdefault("amount_paid", doc.get("total", 0) if doc.get("status") in ("fulfilled", "paid") else 0)
+    doc.setdefault("amount_paid", 0.0)
     doc.setdefault("payment_due_date", None)
-    if doc.get("status") == "fulfilled": doc["status"] = "paid"
     if doc.get("status") not in ("pending", "partial", "paid"):
         doc["status"] = derive_status(doc.get("amount_paid", 0), doc.get("total", 0))
     return doc
@@ -631,35 +616,65 @@ async def get_sales_order(order_id: str, _u: dict = Depends(get_current_user)):
 
 @api_router.post("/sales-orders")
 async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(require_roles("sales"))):
-    count = await db.sales_orders.count_documents({})
-    order_number = f"SO-{1000 + count + 1}"
+    if not payload.customer.strip():
+        raise HTTPException(400, "Customer name required")
+    seen = set()
+    validated = []  # (roll_doc, kg, unit_price)
+    for li in payload.items:
+        rc = li.roll_code.strip().upper()
+        if rc in seen:
+            raise HTTPException(400, f"Roll {rc} discan lebih dari sekali")
+        seen.add(rc)
+        roll = await db.rolls.find_one({"roll_code": rc}, {"_id": 0})
+        if not roll:
+            raise HTTPException(404, f"Roll {rc} tidak dikenal")
+        if roll["status"] != "in_stock":
+            raise HTTPException(400, f"Roll {rc} tidak tersedia (status: {roll['status']})")
+        if li.kg > float(roll["weight_kg"]) + 1e-6:
+            raise HTTPException(400, f"Roll {rc}: kg ({li.kg}) melebihi berat roll ({roll['weight_kg']} kg)")
+        validated.append((roll, round(li.kg, 2), round(li.unit_price, 2)))
+
+    oid = make_id()
+    ts = now_iso()
+    claimed = []
+    try:
+        for roll, kg, price in validated:
+            res = await db.rolls.update_one(
+                {"roll_code": roll["roll_code"], "status": "in_stock"},
+                {"$set": {"status": "sold", "order_id": oid, "sold_kg": kg, "sold_at": ts}})
+            if res.modified_count != 1:
+                raise HTTPException(400, f"Roll {roll['roll_code']} baru saja diambil order lain")
+            claimed.append(roll["roll_code"])
+    except HTTPException:
+        for rc in claimed:
+            await db.rolls.update_one({"roll_code": rc},
+                {"$set": {"status": "in_stock"}, "$unset": {"order_id": "", "sold_kg": "", "sold_at": ""}})
+        raise
+
     items = []
     total = 0.0
-    for li in payload.items:
-        code = li.item_code or make_item_code(li.fabric_type, li.color)
-        line_total = round(li.unit_price * li.quantity_rolls, 2)
-        items.append({
-            "item_code": code,
-            "fabric_type": li.fabric_type,
-            "color": li.color,
-            "quantity_rolls": int(li.quantity_rolls),
-            "unit_price": float(li.unit_price),
-            "shipped_rolls": 0,
-        })
+    for roll, kg, price in validated:
+        line_total = round(kg * price, 2)
         total += line_total
+        items.append({
+            "roll_code": roll["roll_code"], "item_code": roll["item_code"],
+            "fabric_type": roll["fabric_type"], "color": roll["color"],
+            "roll_weight_kg": float(roll["weight_kg"]), "kg": kg,
+            "unit_price": price, "line_total": line_total, "shipped": False,
+        })
     total = round(total, 2)
+    count = await db.sales_orders.count_documents({})
+    order_number = f"SO-{1000 + count + 1}"
     order = {
-        "id": make_id(), "order_number": order_number, "customer": payload.customer,
-        "items": items,
-        "total": total, "amount_paid": 0.0,
-        "payment_due_date": payload.payment_due_date,
-        "status": "pending",
-        "created_at": now_iso(),
+        "id": oid, "order_number": order_number, "customer": payload.customer,
+        "items": items, "total": total, "amount_paid": 0.0,
+        "payment_due_date": payload.payment_due_date, "status": "pending", "created_at": ts,
     }
     await db.sales_orders.insert_one(order.copy())
     await add_event("sales_order_created",
-        f"New sales order {order_number} from {payload.customer} — Rp {total:,.0f} ({len(items)} line(s))",
-        {"order_id": order["id"]})
+        f"New sales order {order_number} from {payload.customer} — "
+        f"{len(items)} roll · {round(sum(i['kg'] for i in items),2)} kg · Rp {total:,.0f}",
+        {"order_id": oid})
     return normalize_sales_order(order)
 
 
@@ -702,63 +717,51 @@ async def list_shipments(order_id: Optional[str] = None, _u: dict = Depends(get_
 async def create_shipment(payload: ShipmentCreate, _u: dict = Depends(require_roles("warehouse"))):
     order = await db.sales_orders.find_one({"id": payload.order_id}, {"_id": 0})
     if not order: raise HTTPException(404, "Sales order not found")
-    order = normalize_sales_order(order)
 
-    items_by_code = {it["item_code"]: it for it in order["items"]}
-    shipment_lines = []
-    allocations = []  # list of (item_code, [roll docs])
-    for sl in payload.items:
-        code = sl.item_code.upper()
-        target = items_by_code.get(code)
-        if not target:
-            raise HTTPException(400, f"Item code {code} is not part of order {order['order_number']}")
-        qty = int(sl.quantity_rolls)
-        remaining = int(target["quantity_rolls"]) - int(target.get("shipped_rolls", 0))
-        if qty > remaining:
-            raise HTTPException(400, f"Cannot ship {qty} of {code}; only {remaining} remaining on this PO")
-        # Allocate in-stock rolls (oldest received first) to capture real weights
-        avail = await db.rolls.find({"item_code": code, "status": "in_stock"}, {"_id": 0}).sort("received_at", 1).to_list(3000)
-        if len(avail) < qty:
-            raise HTTPException(400, f"Only {len(avail)} in-stock roll(s) of {code}; cannot ship {qty}")
-        chosen = avail[:qty]
-        line_rolls = [{"roll_code": r["roll_code"], "weight_kg": r["weight_kg"]} for r in chosen]
-        line_kg = round(sum(float(r["weight_kg"]) for r in chosen), 2)
-        shipment_lines.append({
-            "item_code": code, "fabric_type": target["fabric_type"], "color": target["color"],
-            "quantity_rolls": qty, "total_kg": line_kg, "rolls": line_rolls,
+    # Ship all rolls committed to this order that are not yet shipped.
+    rolls = await db.rolls.find({"order_id": payload.order_id, "status": "sold"}, {"_id": 0}).to_list(3000)
+    if not rolls:
+        raise HTTPException(400, "Tidak ada roll siap kirim untuk order ini")
+
+    # sold_kg per roll (fallback to order item kg / roll weight)
+    kg_by_code = {it["roll_code"]: it.get("kg") for it in order.get("items", [])}
+    groups = {}
+    for r in rolls:
+        kg = r.get("sold_kg") or kg_by_code.get(r["roll_code"]) or r["weight_kg"]
+        g = groups.setdefault(r["item_code"], {
+            "item_code": r["item_code"], "fabric_type": r["fabric_type"],
+            "color": r["color"], "quantity_rolls": 0, "total_kg": 0.0, "rolls": [],
         })
-        allocations.append((code, chosen))
+        g["quantity_rolls"] += 1
+        g["total_kg"] = round(g["total_kg"] + float(kg), 2)
+        g["rolls"].append({"roll_code": r["roll_code"], "weight_kg": round(float(kg), 2)})
+    shipment_lines = list(groups.values())
 
     batch_number = await db.shipments.count_documents({"order_id": payload.order_id}) + 1
     surat_jalan_no = f"SJ-{order['order_number']}-{batch_number:02d}"
     total_kg = round(sum(l["total_kg"] for l in shipment_lines), 2)
+    ts = now_iso()
     shipment = {
         "id": make_id(), "order_id": payload.order_id, "order_number": order["order_number"],
         "customer": order["customer"], "batch_number": batch_number,
         "surat_jalan_no": surat_jalan_no, "items": shipment_lines,
-        "total_kg": total_kg, "created_at": now_iso(),
+        "total_kg": total_kg, "created_at": ts,
     }
     await db.shipments.insert_one(shipment.copy())
 
-    # Mark allocated rolls shipped + atomically increment shipped_rolls per line
-    ts = now_iso()
-    for (code, chosen), sl in zip(allocations, shipment_lines):
-        for r in chosen:
-            await db.rolls.update_one({"roll_code": r["roll_code"]},
-                {"$set": {"status": "shipped", "shipped_at": ts,
-                          "shipment_id": shipment["id"], "order_id": payload.order_id}})
-        result = await db.sales_orders.update_one(
-            {"id": payload.order_id, "items.item_code": code},
-            {"$inc": {"items.$[el].shipped_rolls": sl["quantity_rolls"]}},
-            array_filters=[{"el.item_code": code}],
-        )
-        if result.modified_count != 1:
-            await db.shipments.delete_one({"id": shipment["id"]})
-            raise HTTPException(409, f"Concurrent update on {code}; please retry")
+    shipped_codes = set()
+    for r in rolls:
+        await db.rolls.update_one({"roll_code": r["roll_code"]},
+            {"$set": {"status": "shipped", "shipped_at": ts, "shipment_id": shipment["id"]}})
+        shipped_codes.add(r["roll_code"])
+    # Mark matching order items shipped
+    await db.sales_orders.update_one({"id": payload.order_id},
+        {"$set": {"items.$[el].shipped": True}},
+        array_filters=[{"el.roll_code": {"$in": list(shipped_codes)}}])
 
     await add_event("shipment_created",
         f"Shipment {surat_jalan_no} to {order['customer']} "
-        f"({sum(l['quantity_rolls'] for l in shipment_lines)} rolls · {total_kg} kg)",
+        f"({len(rolls)} rolls · {total_kg} kg)",
         {"order_id": payload.order_id, "shipment_id": shipment["id"], "batch": batch_number})
     return clean(shipment)
 
@@ -957,76 +960,82 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
         t = (base_time + timedelta(hours=1, minutes=20 * i))
         await make_rolls(None, make_item_code(f, c), f, c, q, t, "in_stock", received_dt=t, start_n=1)
 
-    # ---- Helper: build a seeded shipment by allocating in-stock rolls ----
-    async def seed_ship(order_id, order_no, cust, lines, t):
+    # ---- Helper: claim N in-stock rolls into an order (status sold) ----
+    async def claim_rolls(order_id, item_code, n, t):
+        avail = await db.rolls.find({"item_code": item_code, "status": "in_stock"},
+                                    {"_id": 0}).sort("received_at", 1).to_list(3000)
+        chosen = avail[:n]
+        out = []
+        for r in chosen:
+            await db.rolls.update_one({"roll_code": r["roll_code"]},
+                {"$set": {"status": "sold", "order_id": order_id, "sold_kg": r["weight_kg"], "sold_at": t}})
+            out.append(r)
+        return out
+
+    # ---- Helper: ship all sold rolls of a seeded order ----
+    async def seed_ship_order(order_id, order_no, cust, t):
+        rolls = await db.rolls.find({"order_id": order_id, "status": "sold"}, {"_id": 0}).to_list(3000)
+        if not rolls: return
         sid = make_id()
-        ship_lines = []
-        for code, fab, col, qty in lines:
-            avail = await db.rolls.find({"item_code": code, "status": "in_stock"},
-                                        {"_id": 0}).sort("received_at", 1).to_list(2000)
-            chosen = avail[:qty]
-            for r in chosen:
-                await db.rolls.update_one({"roll_code": r["roll_code"]},
-                    {"$set": {"status": "shipped", "shipped_at": t, "shipment_id": sid, "order_id": order_id}})
-            line_kg = round(sum(float(r["weight_kg"]) for r in chosen), 2)
-            ship_lines.append({"item_code": code, "fabric_type": fab, "color": col,
-                               "quantity_rolls": len(chosen), "total_kg": line_kg,
-                               "rolls": [{"roll_code": r["roll_code"], "weight_kg": r["weight_kg"]} for r in chosen]})
+        groups = {}
+        for r in rolls:
+            kg = r.get("sold_kg") or r["weight_kg"]
+            g = groups.setdefault(r["item_code"], {"item_code": r["item_code"], "fabric_type": r["fabric_type"],
+                "color": r["color"], "quantity_rolls": 0, "total_kg": 0.0, "rolls": []})
+            g["quantity_rolls"] += 1
+            g["total_kg"] = round(g["total_kg"] + float(kg), 2)
+            g["rolls"].append({"roll_code": r["roll_code"], "weight_kg": round(float(kg), 2)})
+        lines = list(groups.values())
         await db.shipments.insert_one({
             "id": sid, "order_id": order_id, "order_number": order_no, "customer": cust,
-            "batch_number": 1, "surat_jalan_no": f"SJ-{order_no}-01", "items": ship_lines,
-            "total_kg": round(sum(l["total_kg"] for l in ship_lines), 2), "created_at": t,
-        })
-        return {l["item_code"]: l["quantity_rolls"] for l in ship_lines}
+            "batch_number": 1, "surat_jalan_no": f"SJ-{order_no}-01", "items": lines,
+            "total_kg": round(sum(l["total_kg"] for l in lines), 2), "created_at": t})
+        codes = [r["roll_code"] for r in rolls]
+        for rc in codes:
+            await db.rolls.update_one({"roll_code": rc},
+                {"$set": {"status": "shipped", "shipped_at": t, "shipment_id": sid}})
+        await db.sales_orders.update_one({"id": order_id},
+            {"$set": {"items.$[el].shipped": True}}, array_filters=[{"el.roll_code": {"$in": codes}}])
 
-    # ---- Multi-line sales orders ----
-    customers = [
-        ("PT Bumi Tekstil",  [("Cotton", "Ivory White", 30, 250000.0),
-                              ("Cotton", "Navy Blue",   20, 250000.0)],  7,  1.0, "complete"),
-        ("CV Sandang Jaya",  [("Polyester", "Navy Blue", 50, 180000.0)], 3,  0.4, "partial"),
-        ("Toko Kain Sari",   [("Silk", "Burgundy", 12, 850000.0)],       -2, 0.0, "pending"),
-        ("PT Mode Indah",    [("Rayon", "Emerald Green", 15, 220000.0),
-                              ("Linen", "Charcoal",      10, 380000.0),
-                              ("Cotton","Ivory White",   25, 250000.0)], 14, 0.0, "pending"),
+    # ---- Sales orders (roll-scan, priced per kg) ----
+    # (customer, [(item_code, roll_count, price_per_kg)], days_due, paid_ratio, ship?)
+    sales = [
+        ("PT Bumi Tekstil", [("COT-IVO", 8, 65000.0), ("COT-NVY", 5, 65000.0)],  7,  1.0, True),
+        ("CV Sandang Jaya", [("POL-NVY", 10, 55000.0)],                            3,  0.4, False),
+        ("Toko Kain Sari",  [("SLK-BRG", 4, 120000.0)],                           -2,  0.0, False),
+        ("PT Mode Indah",   [("RAY-EMR", 5, 72000.0), ("LIN-CHC", 6, 90000.0)],  14,  0.0, False),
     ]
-    for i, (cust, item_specs, days, paid_ratio, ship_state) in enumerate(customers):
+    for i, (cust, specs, days, paid_ratio, ship) in enumerate(sales):
         t = (base_time + timedelta(hours=4, minutes=15 * i)).isoformat()
+        order_no = f"SO-{1001 + i}"; oid = make_id()
         items, total = [], 0.0
-        for f, c, qty, price in item_specs:
-            items.append({"item_code": make_item_code(f, c), "fabric_type": f, "color": c,
-                          "quantity_rolls": qty, "unit_price": price, "shipped_rolls": 0})
-            total += qty * price
+        for code, cnt, price in specs:
+            rolls = await claim_rolls(oid, code, cnt, t)
+            for r in rolls:
+                kg = float(r["weight_kg"])
+                line_total = round(kg * price, 2)
+                total += line_total
+                items.append({"roll_code": r["roll_code"], "item_code": code,
+                              "fabric_type": r["fabric_type"], "color": r["color"],
+                              "roll_weight_kg": kg, "kg": kg, "unit_price": price,
+                              "line_total": line_total, "shipped": False})
         total = round(total, 2)
         amount_paid = round(total * paid_ratio, 2)
-        order_no = f"SO-{1001 + i}"; oid = make_id()
         due = (today + timedelta(days=days)).isoformat()
         await db.sales_orders.insert_one({
             "id": oid, "order_number": order_no, "customer": cust, "items": items,
             "total": total, "amount_paid": amount_paid, "payment_due_date": due,
-            "status": derive_status(amount_paid, total), "created_at": t,
-        })
+            "status": derive_status(amount_paid, total), "created_at": t})
         if amount_paid > 0:
             await db.transactions.insert_one({
                 "id": make_id(), "ref": order_no, "description": f"Payment received from {cust}",
                 "type": "revenue", "amount": amount_paid, "created_at": t})
         await db.factory_events.insert_one({
             "id": make_id(), "kind": "sales_order_created",
-            "message": f"New sales order {order_no} from {cust} — Rp {total:,.0f}",
+            "message": f"New sales order {order_no} from {cust} — {len(items)} roll · Rp {total:,.0f}",
             "meta": {"order_id": oid}, "created_at": t})
-        # Allocate shipments for complete / partial
-        ship_lines = None
-        if ship_state == "complete":
-            ship_lines = [(it["item_code"], it["fabric_type"], it["color"], it["quantity_rolls"]) for it in items]
-        elif ship_state == "partial":
-            ship_lines = [(it["item_code"], it["fabric_type"], it["color"], max(1, it["quantity_rolls"] // 3)) for it in items]
-        if ship_lines:
-            shipped_map = await seed_ship(oid, order_no, cust, ship_lines, t)
-            for it in items:
-                got = shipped_map.get(it["item_code"], 0)
-                await db.sales_orders.update_one(
-                    {"id": oid, "items.item_code": it["item_code"]},
-                    {"$set": {"items.$[el].shipped_rolls": got}},
-                    array_filters=[{"el.item_code": it["item_code"]}])
+        if ship:
+            await seed_ship_order(oid, order_no, cust, t)
 
     # ---- Purchase orders ----
     suppliers = [

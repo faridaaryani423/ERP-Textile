@@ -11,6 +11,7 @@ export const api = {
   // Warehouse (roll-based)
   listStock: () => http.get("/warehouse/stock").then((r) => r.data),
   listInbound: () => http.get("/warehouse/inbound").then((r) => r.data),
+  listRolls: (params) => http.get("/rolls", { params: params || {} }).then((r) => r.data),
   scanInRoll: (roll_code) => http.post("/warehouse/scan-in", { roll_code }).then((r) => r.data),
   getRoll: (code) => http.get(`/rolls/${encodeURIComponent(code)}`).then((r) => r.data),
   // Item Codes

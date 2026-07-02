@@ -1,0 +1,32 @@
+{
+  "summary": "Iter11 — full E2E verification of the roll-scan Sales + one-click Outbound + per-roll QR + Item Master removal delta. Backend: 9/9 pytest pass in /app/backend/tests/test_iteration11_sales_scan.py (POST /sales-orders per-kg + roll_code, unknown roll 404, over-weight 400, duplicate scan 400, already-sold roll 400, rolls status flip to 'sold' with order_id, sold rolls removed from /warehouse/stock, POST /shipments one-click ships ALL committed sold rolls returning per-roll items[].rolls[{roll_code,weight_kg}] and correct total_kg, 2nd shipment on same order rejected, regression on accounting receivables/payables + dashboard KPI). Frontend E2E: (1) sidebar (warehouse role) no longer contains 'Item Master' — only Inbound / In Stock / Outbound; (2) In-Stock 'Lihat Roll' opens roll-detail-dialog with btn-print-all-qr and per-roll roll-card-{code} entries (52 cards on first group); (3) Sales page — unknown roll scan produced 0 lines (blocked), valid scan added form-line-0 with kg defaulted to full roll weight (22kg matches roll weight 22.0), duplicate scan blocked (no new line), 2nd valid roll added form-line-1, price fields per kg, sales-preview-total = Rp 3.016.000 matches Σ(kg×price) = 22×55000 + 30.1×60000, btn-create-order created SO-1008 that appears in the sales-orders-table with 2 rolls · 52.1 kg columns, expanding the row shows per-roll rows COT-NVY-...-26 (22kg Rp1,210,000) + COT-NVY-...-25 (30.1kg Rp1,806,000); (4) Outbound — outbound-row-SO-1008 present, btn-ship-SO-1008 one-click created SJ-SO-1008-01, order moved to outbound-completed-card with a btn-print-sj-* button; (5) Production 'QR Roll' opens roll-detail-dialog with 20 roll-cards and btn-print-all-qr on a completed production; (6) Owner dashboard streams the new sales_order_created + shipment_created events live (Rp 28,360,200 today, 340 rolls, 245 in stock). Zero uncaught page errors across all flows.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration11_sales_scan.py",
+    "/app/test_reports/pytest/iteration11.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is now 1153 LOC (was 1144 in iter10). Still monolithic — split into modules (auth, productions, rolls, warehouse, sales, purchasing, accounting) is overdue.",
+    "POST /shipments (server.py L716-766) still has no Mongo session/transaction — if the per-roll rolls.update_one loop crashes midway after shipments.insert_one, some rolls end up 'shipped' but the sales_orders.update_one items.$[el].shipped=true bulk update might have applied only partially. Use a session with_transaction wrapper, or move the insert_one to AFTER the per-roll updates and use compensating cleanup on failure.",
+    "create_sales_order (server.py L617-678) reserves rolls with per-roll update_one({status:'in_stock'}) which is a nice race-safe claim, but the exception-cleanup at L648-652 catches only HTTPException — a Mongo/DB exception would leave orphan 'sold' rolls with no matching order document. Wrap the whole reservation+insert in try/except Exception and rollback in all cases.",
+    "SalesOrderLine model (server.py L208-213) is still defined but is now dead code — the schema was switched to SalesItemScan for the roll-scan flow. Remove the unused legacy model to avoid future confusion.",
+    "GET /rolls returns up to 3000 docs with no pagination (server.py L536-544). With ~250 rolls today the sales screen fetches fine, but this endpoint is called from the sales-scan lookup path implicitly (via item catalog) — add pagination + item_code/status compound index before this grows past a few thousand.",
+    "Sales.jsx `sales-preview-total` recomputes on every keystroke of kg/price on every line via inline reduce — fine at ~10 lines per order but wrap in useMemo keyed by lines to avoid re-render fan-out inside the form."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration11_sales_scan.py (new)"
+  ],
+  "success_rate": { "backend": "100% (9/9 pytest)", "frontend": "100% (5/5 flows: item-master-removed, in-stock QR dialog, sales roll-scan + validations + submit + expand, one-click outbound + surat jalan archive, production QR dialog, owner dashboard live feed)" },
+  "test_credentials": "owner@twintextil.co.id/Owner@2026, sales@twintextil.co.id/Demo@2026, warehouse@twintextil.co.id/Demo@2026, production@twintextil.co.id/Demo@2026",
+  "seed_data_creation": "Created via API in pytest: 1 sales order TEST_Iter11_Customer (2 rolls, then fully shipped as SJ-SO-1007-01). Created via UI in Playwright: sales order TEST_UI_Playwright (SO-1008, 2 rolls COT-NVY-...-26 + COT-NVY-...-25, 52.1 kg, Rp 3,016,000, shipped as SJ-SO-1008-01). No seeded data was mutated.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Regression suite is /app/backend/tests/test_iteration11_sales_scan.py — run with `pytest backend/tests/test_iteration11_sales_scan.py -v`. Sales schema is now SalesItemScan[{roll_code,kg,unit_price}]. Shipment payload = {order_id} only; backend ships all rolls with status='sold' matching that order_id. Roll lifecycle produced→in_stock→sold→shipped is enforced with race-safe per-roll updates. Frontend selectors verified working: sales-scan-input, sales-scan-add, form-line-{i}, form-line-kg-{i}, form-line-price-{i}, form-line-total-{i}, sales-preview-total, btn-create-order, order-row-{on}, order-lines-{on}, outbound-row-{on}, btn-ship-{on}, btn-print-sj-{sj}, btn-details-{item_code}, roll-detail-dialog, roll-card-{code}, btn-print-all-qr, btn-qr-rolls-{prod_id}. Item Master removed from sidebar AND MainLayout — no /warehouse/item-master route.",
+  "rca of the issue": "N/A — full pass on new delta."
+}

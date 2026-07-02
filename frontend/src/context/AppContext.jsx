@@ -123,7 +123,7 @@ export function AppProvider({ children }) {
     transactions, events, kpi, receivables, payables,
     loading, refetchAll,
     createProduction, completeProduction, updateProductionProgress, scanInRoll,
-    createSalesOrder, updateSalesPayment, createShipment,
+    createSalesOrder, updateSalesPayment, createShipment, getRoll: api.getRoll,
     createPurchaseOrder, updatePurchasePayment,
   };
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

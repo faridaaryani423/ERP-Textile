@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/AppContext";
 import { QRCodeSVG } from "qrcode.react";
 import { Card } from "../components/ui/card";
@@ -12,9 +12,8 @@ import { ScrollArea } from "../components/ui/scroll-area";
 import { toast } from "sonner";
 import {
   Warehouse as WarehouseIcon, Loader2, ScanLine, Truck, CheckCircle2,
-  X, Plus, FileDown, History, QrCode, PackageCheck, Boxes,
+  FileDown, QrCode, PackageCheck, Boxes, Printer,
 } from "lucide-react";
-import { decodeItemCode, ITEM_CODE_PATTERN } from "../lib/itemCode";
 import { fmtIDR } from "../lib/payment.jsx";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
@@ -230,7 +229,9 @@ function RollDetailDialog({ group, open, setOpen }) {
                 <div className="min-w-0 flex-1">
                   <div className="font-mono text-xs font-bold truncate">{r.roll_code}</div>
                   <div className="font-mono text-lg font-black">{r.weight_kg} <span className="text-xs font-normal text-muted-foreground">kg</span></div>
-                  <div className="font-mono text-[10px] text-muted-foreground tracking-[0.15em] uppercase">Masuk: {fmt(r.received_at)}</div>
+                  <div className="font-mono text-[10px] text-muted-foreground tracking-[0.15em] uppercase">
+                    {r.received_at ? `Masuk: ${fmt(r.received_at)}` : `Dibuat: ${fmt(r.produced_at)}`}
+                  </div>
                 </div>
                 <Button size="icon" variant="outline" className="rounded-none h-8 w-8 shrink-0"
                   onClick={() => printRollLabel(r)} data-testid={`btn-roll-print-${r.roll_code}`}>
@@ -242,22 +243,33 @@ function RollDetailDialog({ group, open, setOpen }) {
         </ScrollArea>
         <DialogFooter>
           <Button variant="outline" className="rounded-none" onClick={() => setOpen(false)}>Tutup</Button>
+          <Button className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground"
+            onClick={() => printAllRolls(group)} data-testid="btn-print-all-qr">
+            <Printer className="w-4 h-4 mr-2" /> Print Semua QR ({group.roll_count})
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
 
-/* ===================== OUTBOUND VIEW ===================== */
+/* ===================== OUTBOUND VIEW (ship committed rolls) ===================== */
 function OutboundView({ salesOrders, shipments, createShipment }) {
   const dr = useDateRange(7);
+  const [busy, setBusy] = useState(null);
   const filteredOrders = dr.filter(salesOrders, "created_at");
-  const orders = filteredOrders.filter((o) => o.shipment_status !== "complete");
+  const orders = filteredOrders.filter((o) => o.total_rolls > 0 && o.shipment_status !== "complete");
   const completedOrders = filteredOrders.filter((o) => o.shipment_status === "complete");
 
-  const [pickOpen, setPickOpen] = useState(false);
-  const [picked, setPicked] = useState(null);
-  const open = (o) => { setPicked(o); setPickOpen(true); };
+  const ship = async (o) => {
+    setBusy(o.id);
+    try {
+      await createShipment({ order_id: o.id });
+      toast.success(`Surat Jalan dibuat untuk ${o.order_number}`);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Gagal membuat Surat Jalan");
+    } finally { setBusy(null); }
+  };
 
   return (
     <div data-testid="outbound-page">
@@ -272,9 +284,9 @@ function OutboundView({ salesOrders, shipments, createShipment }) {
         <div className="px-6 py-4 border-b border-border flex items-center gap-3">
           <Truck className="w-4 h-4 text-secondary" />
           <div>
-            <div className="font-display font-bold tracking-tight">Sales Orders to Ship</div>
+            <div className="font-display font-bold tracking-tight">Orders Ready to Ship</div>
             <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-              Daftar PO · {orders.length} need shipment · {completedOrders.length} completed (in range)
+              Roll sudah dipesan Sales · {orders.length} siap kirim · {completedOrders.length} completed (in range)
             </div>
           </div>
         </div>
@@ -285,25 +297,26 @@ function OutboundView({ salesOrders, shipments, createShipment }) {
           <table className="w-full text-sm" data-testid="outbound-table">
             <thead>
               <tr className="border-b border-border bg-accent/30">
-                <Th>Order #</Th><Th>Customer</Th><Th>Lines</Th><Th>Total Rolls</Th><Th>Shipped</Th><Th>Status</Th><Th className="text-right">Action</Th>
+                <Th>Order #</Th><Th>Customer</Th><Th>Rolls</Th><Th>Total Kg</Th><Th>Status</Th><Th className="text-right">Action</Th>
               </tr>
             </thead>
             <tbody>
               {orders.length === 0 && (
-                <tr><td colSpan={7} className="px-6 py-10 text-center text-muted-foreground">All orders fully shipped.</td></tr>
+                <tr><td colSpan={6} className="px-6 py-10 text-center text-muted-foreground">Tidak ada order siap kirim.</td></tr>
               )}
               {orders.map((o) => (
                 <tr key={o.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`outbound-row-${o.order_number}`}>
                   <Td mono className="font-bold">{o.order_number}</Td>
                   <Td>{o.customer}</Td>
-                  <Td mono>{o.items.length}</Td>
                   <Td mono>{o.total_rolls}</Td>
-                  <Td mono className="text-[hsl(var(--success))]">{o.total_shipped}</Td>
+                  <Td mono>{(o.total_kg ?? 0)} kg</Td>
                   <Td><ShipmentStatusPill status={o.shipment_status} /></Td>
                   <Td className="text-right">
-                    <Button size="sm" onClick={() => open(o)} className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground h-9"
+                    <Button size="sm" onClick={() => ship(o)} disabled={busy === o.id}
+                      className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground h-9"
                       data-testid={`btn-ship-${o.order_number}`}>
-                      <ScanLine className="w-3.5 h-3.5 mr-2" /> Scan & Ship
+                      {busy === o.id ? <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" /> : <Truck className="w-3.5 h-3.5 mr-2" />}
+                      Buat Surat Jalan
                     </Button>
                   </Td>
                 </tr>
@@ -322,249 +335,36 @@ function OutboundView({ salesOrders, shipments, createShipment }) {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-accent/30">
-                <Th>Order #</Th><Th>Customer</Th><Th>Status</Th><Th className="text-right">Surat Jalan</Th>
+                <Th>Order #</Th><Th>Customer</Th><Th>Kg</Th><Th className="text-right">Surat Jalan</Th>
               </tr>
             </thead>
             <tbody>
-              {completedOrders.map((o) => (
-                <tr key={o.id} className="border-b border-border last:border-0 hover:bg-accent/40">
-                  <Td mono className="font-bold">{o.order_number}</Td>
-                  <Td>{o.customer}</Td>
-                  <Td><ShipmentStatusPill status={o.shipment_status} /></Td>
-                  <Td className="text-right">
-                    <Button size="sm" variant="outline" className="rounded-none border-border h-8"
-                      onClick={() => open(o)} data-testid={`btn-view-shipments-${o.order_number}`}>
-                      <History className="w-3.5 h-3.5 mr-1.5" /> View / Print
-                    </Button>
-                  </Td>
-                </tr>
-              ))}
+              {completedOrders.map((o) => {
+                const oShip = shipments.filter((s) => s.order_id === o.id);
+                return (
+                  <tr key={o.id} className="border-b border-border last:border-0 hover:bg-accent/40">
+                    <Td mono className="font-bold">{o.order_number}</Td>
+                    <Td>{o.customer}</Td>
+                    <Td mono>{(o.total_kg ?? 0)} kg</Td>
+                    <Td className="text-right">
+                      <div className="flex justify-end gap-1 flex-wrap">
+                        {oShip.length === 0 && <span className="text-[10px] font-mono text-muted-foreground">—</span>}
+                        {oShip.map((s) => (
+                          <Button key={s.id} size="sm" variant="outline" className="rounded-none border-border h-8"
+                            onClick={() => printSuratJalan(s, o)} data-testid={`btn-print-sj-${s.surat_jalan_no}`}>
+                            <FileDown className="w-3.5 h-3.5 mr-1.5" /> {s.surat_jalan_no}
+                          </Button>
+                        ))}
+                      </div>
+                    </Td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </Card>
       )}
-
-      <OutboundDialog
-        open={pickOpen} setOpen={setPickOpen} order={picked} shipments={shipments}
-        onShip={async (lines) => {
-          if (!picked) return;
-          try {
-            await createShipment({ order_id: picked.id, items: lines });
-            toast.success(`Shipment recorded for ${picked.order_number}`);
-            setPickOpen(false);
-          } catch (err) {
-            toast.error(err?.response?.data?.detail || "Failed to create shipment");
-          }
-        }}
-      />
     </div>
-  );
-}
-
-/* ===================== OUTBOUND DIALOG (qty-based scan) ===================== */
-function OutboundDialog({ open, setOpen, order, shipments, onShip }) {
-  const [batch, setBatch] = useState({});
-  const [scan, setScan] = useState("");
-  const [busy, setBusy] = useState(false);
-  const inputRef = useRef(null);
-
-  useEffect(() => {
-    if (open && order) { setBatch({}); setScan(""); setTimeout(() => inputRef.current?.focus(), 50); }
-  }, [open, order]);
-
-  const orderShipments = useMemo(
-    () => shipments.filter((s) => s.order_id === order?.id).sort((a, b) => a.batch_number - b.batch_number),
-    [shipments, order]
-  );
-
-  if (!order) return (
-    <Dialog open={open} onOpenChange={setOpen}><DialogContent className="rounded-none border-border max-w-3xl" /></Dialog>
-  );
-
-  const remainingMap = Object.fromEntries(
-    order.items.map((it) => [it.item_code, Math.max(0, it.quantity_rolls - (it.shipped_rolls || 0))])
-  );
-
-  const onScanChange = (e) => {
-    const v = e.target.value.toUpperCase().trim();
-    setScan(v);
-    if (ITEM_CODE_PATTERN.test(v)) {
-      const target = order.items.find((it) => it.item_code === v);
-      if (!target) { toast.error(`${v} bukan bagian ${order.order_number}`); setScan(""); return; }
-      const already = batch[v] || 0;
-      const max = remainingMap[v];
-      if (already >= max) { toast.warning(`${v} sudah maksimum (${max})`); setScan(""); return; }
-      setBatch((b) => ({ ...b, [v]: (b[v] || 0) + 1 }));
-      setScan("");
-    }
-  };
-
-  const setQty = (code, qty) => {
-    const q = Math.max(0, Math.min(parseInt(qty || 0, 10), remainingMap[code] || 0));
-    setBatch((b) => ({ ...b, [code]: q }));
-  };
-  const removeLine = (code) => setBatch((b) => { const n = { ...b }; delete n[code]; return n; });
-
-  const lines = Object.entries(batch).filter(([, q]) => q > 0).map(([item_code, quantity_rolls]) => ({ item_code, quantity_rolls }));
-  const totalScanned = lines.reduce((a, l) => a + l.quantity_rolls, 0);
-  const willBeComplete = order.items.every((it) => (it.shipped_rolls || 0) + (batch[it.item_code] || 0) >= it.quantity_rolls);
-
-  const submit = async () => {
-    if (lines.length === 0) { toast.error("Scan minimal satu item"); return; }
-    setBusy(true);
-    await onShip(lines);
-    setBusy(false);
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="rounded-none border-border max-w-4xl" data-testid="outbound-dialog">
-        <DialogHeader>
-          <DialogTitle className="font-display text-2xl tracking-tighter">Scan & Ship · {order.order_number}</DialogTitle>
-          <DialogDescription className="font-mono text-[10px] tracking-[0.22em] uppercase">
-            {order.customer} · {order.items.length} line(s) · Batch #{orderShipments.length + 1} · sistem alokasi roll otomatis (FIFO)
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="flex flex-col gap-4">
-            <ScanRow scan={scan} onChange={onScanChange} inputRef={inputRef}
-              decoded={decodeItemCode(scan)} expected={null}
-              label="Scan item code dari PO ini" sub="Qty per item; berat per roll dialokasikan otomatis" />
-            <div className="border border-border" data-testid="po-lines-list">
-              <div className="px-3 py-2 border-b border-border bg-accent/30 text-[10px] tracking-[0.22em] uppercase text-muted-foreground font-mono">
-                PO Lines · Max per Line
-              </div>
-              <ul className="divide-y divide-border">
-                {order.items.map((it) => {
-                  const inBatch = batch[it.item_code] || 0;
-                  const max = remainingMap[it.item_code];
-                  const filled = inBatch >= max && max > 0;
-                  return (
-                    <li key={it.item_code} className="p-3 flex items-center gap-3" data-testid={`po-line-${it.item_code}`}>
-                      <div className="w-20 font-mono font-bold tracking-wider text-sm">{it.item_code}</div>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm">{it.color} {it.fabric_type}</div>
-                        <div className="text-[10px] font-mono text-muted-foreground tracking-[0.18em] uppercase">
-                          {it.shipped_rolls || 0}/{it.quantity_rolls} shipped · {max} remaining
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <Button type="button" size="icon" variant="outline" className="h-7 w-7 rounded-none"
-                          onClick={() => setQty(it.item_code, Math.max(0, inBatch - 1))} disabled={inBatch === 0}>
-                          <X className="w-3 h-3" />
-                        </Button>
-                        <Input type="number" min="0" max={max} value={inBatch}
-                          onChange={(e) => setQty(it.item_code, e.target.value)}
-                          className="rounded-none border-border w-14 h-7 text-center font-mono"
-                          data-testid={`qty-${it.item_code}`} />
-                        <Button type="button" size="icon" variant="outline" className="h-7 w-7 rounded-none"
-                          onClick={() => setQty(it.item_code, Math.min(max, inBatch + 1))} disabled={inBatch >= max}>
-                          <Plus className="w-3 h-3" />
-                        </Button>
-                      </div>
-                      {filled && <CheckCircle2 className="w-4 h-4 text-[hsl(var(--success))]" />}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-4">
-            <Card className="rounded-none border-border" data-testid="batch-summary">
-              <div className="px-3 py-2 border-b border-border bg-accent/30 text-[10px] tracking-[0.22em] uppercase text-muted-foreground font-mono">
-                Current Batch · Surat Jalan #{orderShipments.length + 1}
-              </div>
-              {lines.length === 0 ? (
-                <div className="px-3 py-6 text-center text-muted-foreground text-sm">Belum ada yang discan.</div>
-              ) : (
-                <ul className="divide-y divide-border">
-                  {lines.map((l) => (
-                    <li key={l.item_code} className="px-3 py-2 flex items-center justify-between gap-2 text-sm">
-                      <span className="font-mono font-bold">{l.item_code}</span>
-                      <span className="font-mono">{l.quantity_rolls} rolls</span>
-                      <button type="button" onClick={() => removeLine(l.item_code)} className="text-primary"><X className="w-3.5 h-3.5" /></button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <div className="px-3 py-2 border-t border-border flex items-center justify-between text-sm">
-                <span className="font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground">Total Rolls</span>
-                <span className="font-mono font-bold text-base">{totalScanned}</span>
-              </div>
-              {willBeComplete && totalScanned > 0 && (
-                <div className="px-3 py-2 border-t border-border bg-[hsl(var(--success))]/10 text-[hsl(var(--success))] text-xs font-mono flex items-center gap-2">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Batch ini akan MENYELESAIKAN PO
-                </div>
-              )}
-            </Card>
-            <ShipmentHistory shipments={orderShipments} order={order} />
-          </div>
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" className="rounded-none" onClick={() => setOpen(false)}>Close</Button>
-          <Button onClick={submit} disabled={lines.length === 0 || busy}
-            className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground" data-testid="btn-save-shipment">
-            {busy && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-            <Truck className="w-4 h-4 mr-2" /> Save Shipment Batch
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ScanRow({ scan, onChange, inputRef, decoded, expected, label = "Scan", sub = "" }) {
-  const status = !scan ? "idle" : decoded ? (expected ? (decoded.item_code === expected ? "match" : "mismatch") : "valid") : "invalid";
-  const colors = { idle: "border-border", valid: "border-[hsl(var(--success))]", match: "border-[hsl(var(--success))]", mismatch: "border-primary", invalid: "border-[hsl(var(--warning))]" };
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label className="font-semibold text-sm flex flex-col leading-tight gap-0">
-        <span>{label}</span>
-        <span className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-normal">{sub}</span>
-      </Label>
-      <div className="relative">
-        <ScanLine className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-        <Input ref={inputRef} value={scan} onChange={onChange} placeholder="e.g. COT-IVO"
-          autoComplete="off" spellCheck={false}
-          className={`rounded-none ${colors[status]} h-11 pl-9 font-mono uppercase tracking-wider text-lg`}
-          data-testid="scan-input" />
-      </div>
-      {status === "invalid" && <p className="text-xs text-[hsl(var(--warning))] font-mono">Format: FFF-CCC (mis. COT-IVO)</p>}
-    </div>
-  );
-}
-
-function ShipmentHistory({ shipments, order }) {
-  if (!shipments.length) {
-    return <Card className="rounded-none border-border p-4 text-sm text-muted-foreground" data-testid="no-shipments">Belum ada pengiriman untuk PO ini.</Card>;
-  }
-  return (
-    <Card className="rounded-none border-border" data-testid="shipment-history">
-      <div className="px-3 py-2 border-b border-border bg-accent/30 text-[10px] tracking-[0.22em] uppercase text-muted-foreground font-mono">
-        Previous Batches · Surat Jalan
-      </div>
-      <ScrollArea className="max-h-[180px]">
-        <ul className="divide-y divide-border">
-          {shipments.map((s) => (
-            <li key={s.id} className="px-3 py-2 flex items-center justify-between gap-2 text-sm">
-              <div className="flex flex-col leading-tight">
-                <span className="font-mono font-bold">{s.surat_jalan_no}</span>
-                <span className="font-mono text-[10px] text-muted-foreground tracking-[0.18em] uppercase">
-                  Batch #{s.batch_number} · {s.items.reduce((a, b) => a + b.quantity_rolls, 0)} rolls · {(s.total_kg ?? 0).toFixed ? s.total_kg.toFixed(2) : s.total_kg} kg
-                </span>
-              </div>
-              <Button size="sm" variant="outline" className="rounded-none border-border h-7"
-                onClick={() => printSuratJalan(s, order)} data-testid={`btn-print-sj-${s.surat_jalan_no}`}>
-                <FileDown className="w-3.5 h-3.5 mr-1.5" /> Export
-              </Button>
-            </li>
-          ))}
-        </ul>
-      </ScrollArea>
-    </Card>
   );
 }
 
@@ -608,6 +408,41 @@ function printRollLabel(roll) {
     </body></html>`);
   w.document.close();
 }
+
+/* Print ALL roll QR labels of a group in one sheet (grid) */
+function printAllRolls(group) {
+  const w = window.open("", "_blank", "width=1000,height=1200");
+  if (!w) return;
+  const cards = group.rolls.map((r) => {
+    const svg = document.querySelector(`[data-testid="roll-card-${r.roll_code}"] svg`);
+    const qr = svg ? svg.outerHTML : "";
+    return `<div class="label">
+      <div class="qr">${qr}</div>
+      <div class="code">${r.roll_code}</div>
+      <div class="kv"><b>${group.color} ${group.fabric_type}</b></div>
+      <div class="kg">${r.weight_kg} kg</div>
+    </div>`;
+  }).join("");
+  w.document.write(`<!DOCTYPE html><html><head><title>QR ${group.item_code} (${group.roll_count})</title>
+    <style>
+      body{font-family:'Courier New',monospace;padding:8mm;color:#111}
+      .head{font-family:Helvetica,Arial,sans-serif;font-weight:900;letter-spacing:-.03em;font-size:18px;margin-bottom:6mm}
+      .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6mm}
+      .label{border:2px solid #111;padding:4mm;text-align:center;break-inside:avoid}
+      .qr{display:flex;justify-content:center;margin:2mm 0}
+      .code{font-size:11px;font-weight:900;letter-spacing:.02em;word-break:break-all;margin:2mm 0}
+      .kg{font-size:22px;font-weight:900;margin:1mm 0}
+      .kv{font-size:11px}
+      @media print{.noprint{display:none}}
+    </style></head><body>
+    <div class="head">TWIN TEXTIL · ${group.item_code} · ${group.color} ${group.fabric_type} · ${group.roll_count} roll</div>
+    <div class="grid">${cards}</div>
+    <button class="noprint" onclick="window.print()" style="margin:8mm 0;padding:10px 20px;font-weight:700">Print Semua</button>
+    <script>setTimeout(()=>window.print(),500)<\/script>
+    </body></html>`);
+  w.document.close();
+}
+
 
 /* Print Surat Jalan with per-roll weight detail */
 function printSuratJalan(shipment, order) {
@@ -692,4 +527,4 @@ function Td({ children, mono, className = "" }) {
   return <td className={`px-4 py-3 ${mono ? "font-mono" : ""} ${className}`}>{children}</td>;
 }
 
-export { ShipmentStatusPill, printSuratJalan, fmtIDR, ROLL_CODE_PATTERN };
+export { ShipmentStatusPill, printSuratJalan, fmtIDR, ROLL_CODE_PATTERN, RollDetailDialog };

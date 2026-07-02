@@ -12,9 +12,9 @@ import {
 } from "../components/ui/dialog";
 import { toast } from "sonner";
 import { Factory, CheckCircle2, Loader2, PackageCheck, Clock, QrCode, TrendingUp, History, Plus } from "lucide-react";
-import { ItemCodePrintButton } from "../components/ItemCodePrintButton";
 import { FABRICS, COLORS, makeItemCode } from "../lib/itemCode";
 import { api } from "../lib/api";
+import { RollDetailDialog } from "./Warehouse";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
 const LINES = ["Line A", "Line B", "Line C"];
@@ -30,6 +30,22 @@ export default function Production({ activeSection }) {
   const [submitting, setSubmitting] = useState(false);
   const [progressItem, setProgressItem] = useState(null);
   const [progressOpen, setProgressOpen] = useState(false);
+  const [rollGroup, setRollGroup] = useState(null);
+  const [rollOpen, setRollOpen] = useState(false);
+
+  const openRolls = async (p) => {
+    try {
+      const rolls = await api.listRolls({ production_id: p.id });
+      if (!rolls.length) { toast.info("Belum ada roll untuk diprint"); return; }
+      setRollGroup({
+        item_code: p.item_code, fabric_type: p.fabric_type, color: p.color,
+        roll_count: rolls.length,
+        total_kg: Math.round(rolls.reduce((a, r) => a + (r.weight_kg || 0), 0) * 100) / 100,
+        rolls,
+      });
+      setRollOpen(true);
+    } catch (_e) { toast.error("Gagal memuat roll"); }
+  };
 
   // Load dynamic fabric/color suggestions (built-in + any custom values previously entered)
   const [types, setTypes] = useState({ fabrics: FABRICS, colors: COLORS });
@@ -193,7 +209,10 @@ export default function Production({ activeSection }) {
                     </Td>
                     <Td className="text-right">
                       <div className="flex items-center justify-end gap-2 flex-wrap">
-                        <ItemCodePrintButton {...p} testid={`btn-print-${p.id}`} />
+                        <Button size="sm" variant="outline" onClick={() => openRolls(p)}
+                          className="rounded-none border-border h-9" data-testid={`btn-qr-rolls-${p.id}`}>
+                          <QrCode className="w-3.5 h-3.5 mr-1.5" /> QR Roll
+                        </Button>
                         <Button size="sm" variant="outline" onClick={() => onUpdateProgress(p)}
                           className="rounded-none border-border h-9"
                           data-testid={`btn-progress-${p.id}`}>
@@ -231,12 +250,12 @@ export default function Production({ activeSection }) {
             <table className="w-full text-sm" data-testid="production-history-table">
               <thead>
                 <tr className="border-b border-border bg-accent/30">
-                  <Th>Code</Th><Th>Item</Th><Th>Produced</Th><Th>Received</Th><Th>Total Kg</Th><Th>Status</Th><Th>Received At</Th>
+                  <Th>Code</Th><Th>Item</Th><Th>Produced</Th><Th>Received</Th><Th>Total Kg</Th><Th>Status</Th><Th>Received At</Th><Th className="text-right">QR</Th>
                 </tr>
               </thead>
               <tbody>
                 {completed.length === 0 && (
-                  <tr><td colSpan={7} className="px-6 py-10 text-center text-muted-foreground">No completed runs yet.</td></tr>
+                  <tr><td colSpan={8} className="px-6 py-10 text-center text-muted-foreground">No completed runs yet.</td></tr>
                 )}
                 {completed.map((p) => (
                   <tr key={p.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`history-row-${p.id}`}>
@@ -265,6 +284,12 @@ export default function Production({ activeSection }) {
                     <Td mono className="text-xs text-muted-foreground">
                       {p.received_at ? new Date(p.received_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }) : "—"}
                     </Td>
+                    <Td className="text-right">
+                      <Button size="sm" variant="outline" onClick={() => openRolls(p)}
+                        className="rounded-none border-border h-8" data-testid={`btn-qr-rolls-${p.id}`}>
+                        <QrCode className="w-3.5 h-3.5 mr-1.5" /> QR Roll
+                      </Button>
+                    </Td>
                   </tr>
                 ))}
               </tbody>
@@ -272,6 +297,7 @@ export default function Production({ activeSection }) {
           </div>
         </Card>
       )}
+      <RollDetailDialog group={rollGroup} open={rollOpen} setOpen={setRollOpen} />
       <ProgressDialog
         open={progressOpen}
         setOpen={setProgressOpen}
