@@ -1,5 +1,15 @@
 # TEXTILA ERP — Textile Manufacturing & Retail (Mockup → MVP)
 
+
+## Iteration 15 (2026-07) — Backend modular refactor + Real-time SSE (replaces 4s polling)
+
+- **Backend split**: monolithic `server.py` (~1340 LOC) → thin entrypoint (~107 LOC, includes routers + startup/shutdown/CORS) plus:
+  - `core.py` — env/db, item-code catalog (FABRIC_CODES/COLOR_CODES), helpers, auth deps (`get_current_user`, `require_owner`, `require_roles`, `user_from_token`), SSE broadcaster (`subscribe`/`unsubscribe`/`publish_event`), `add_event` (now also publishes to SSE), `derive_status`, `normalize_sales_order`.
+  - `models.py` — all Pydantic models incl `PurchaseOrder`.
+  - `routers/` — `auth, users, items, production, warehouse, sales, purchasing, accounting, realtime, seed`. No API path or behavior changed.
+- **Real-time via SSE**: new `GET /api/events/stream?token=<JWT>` (StreamingResponse `text/event-stream`, token as query param since EventSource can't set headers; `X-Accel-Buffering: no` for k8s ingress). Emits `event: factory_event` on every backend mutation (driven by `add_event`). Frontend `AppContext` opens an `EventSource` and debounce-refetches on each event; the old 4s `setInterval` poll is now a 20s safety-net fallback. Seed call gated to owner role to avoid 403 noise.
+- Verified: iteration_14 test report → **33/33 backend pytest PASS + SSE (401 on bad/missing token, live push verified) + frontend smoke across all 6 roles, zero critical/UI bugs**. Test file: `/app/backend/tests/test_iteration14_refactor_sse.py`.
+
 ## Original Problem Statement
 Build a modern, responsive ERP web app mockup for a textile manufacturing & retail business. React + Tailwind + Lucide. Dynamic RBAC layout (sidebar + top header with Role Switcher) for 5 roles: Owner, Production, Warehouse, Sales, Accounting. Owner shows live KPI dashboard + Live Factory Feed. Production lets the user input new runs and mark them complete. Warehouse receives those completions in real time (no refresh) and approves them to stock. Sales has a Create Sales Order form + table. Accounting shows a Recent Transactions ledger.
 

@@ -97,7 +97,9 @@ export function AppProvider({ children }) {
       setLoading(true);
       if (!seededRef.current) {
         seededRef.current = true;
-        try { await api.seed(); } catch (_e) {}
+        if (userRoles.includes("owner")) {
+          try { await api.seed(); } catch (_e) {}
+        }
       }
       await refetchAll();
       setLoading(false);
