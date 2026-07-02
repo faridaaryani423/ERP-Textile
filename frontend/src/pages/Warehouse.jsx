@@ -253,30 +253,22 @@ function RollDetailDialog({ group, open, setOpen }) {
   );
 }
 
-/* ===================== OUTBOUND VIEW (ship committed rolls) ===================== */
+/* ===================== OUTBOUND VIEW (scan / partial send) ===================== */
 function OutboundView({ salesOrders, shipments, createShipment }) {
   const dr = useDateRange(7);
-  const [busy, setBusy] = useState(null);
   const filteredOrders = dr.filter(salesOrders, "created_at");
   const orders = filteredOrders.filter((o) => o.total_rolls > 0 && o.shipment_status !== "complete");
   const completedOrders = filteredOrders.filter((o) => o.shipment_status === "complete");
-
-  const ship = async (o) => {
-    setBusy(o.id);
-    try {
-      await createShipment({ order_id: o.id });
-      toast.success(`Surat Jalan dibuat untuk ${o.order_number}`);
-    } catch (err) {
-      toast.error(err?.response?.data?.detail || "Gagal membuat Surat Jalan");
-    } finally { setBusy(null); }
-  };
+  const [pickOpen, setPickOpen] = useState(false);
+  const [picked, setPicked] = useState(null);
+  const open = (o) => { setPicked(o); setPickOpen(true); };
 
   return (
     <div data-testid="outbound-page">
       <div className="mb-8">
         <h1 className="font-display text-4xl sm:text-5xl font-black tracking-tighter leading-none">OUTBOUND</h1>
         <div className="font-mono text-[11px] tracking-[0.3em] uppercase text-muted-foreground mt-2">
-          Pengiriman · Surat Jalan dengan Detail Kiloan
+          Pengiriman · Scan Roll · Partial / Full · Surat Jalan
         </div>
       </div>
 
@@ -284,9 +276,9 @@ function OutboundView({ salesOrders, shipments, createShipment }) {
         <div className="px-6 py-4 border-b border-border flex items-center gap-3">
           <Truck className="w-4 h-4 text-secondary" />
           <div>
-            <div className="font-display font-bold tracking-tight">Orders Ready to Ship</div>
+            <div className="font-display font-bold tracking-tight">Orders to Ship</div>
             <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">
-              Roll sudah dipesan Sales · {orders.length} siap kirim · {completedOrders.length} completed (in range)
+              {orders.length} perlu kirim · {completedOrders.length} completed (in range)
             </div>
           </div>
         </div>
@@ -297,26 +289,26 @@ function OutboundView({ salesOrders, shipments, createShipment }) {
           <table className="w-full text-sm" data-testid="outbound-table">
             <thead>
               <tr className="border-b border-border bg-accent/30">
-                <Th>Order #</Th><Th>Customer</Th><Th>Rolls</Th><Th>Total Kg</Th><Th>Status</Th><Th className="text-right">Action</Th>
+                <Th>Order #</Th><Th>Customer</Th><Th>Rolls</Th><Th>Shipped</Th><Th>Total Kg</Th><Th>Status</Th><Th className="text-right">Action</Th>
               </tr>
             </thead>
             <tbody>
               {orders.length === 0 && (
-                <tr><td colSpan={6} className="px-6 py-10 text-center text-muted-foreground">Tidak ada order siap kirim.</td></tr>
+                <tr><td colSpan={7} className="px-6 py-10 text-center text-muted-foreground">Tidak ada order perlu kirim.</td></tr>
               )}
               {orders.map((o) => (
                 <tr key={o.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`outbound-row-${o.order_number}`}>
                   <Td mono className="font-bold">{o.order_number}</Td>
                   <Td>{o.customer}</Td>
                   <Td mono>{o.total_rolls}</Td>
+                  <Td mono className="text-[hsl(var(--success))]">{o.total_shipped}</Td>
                   <Td mono>{(o.total_kg ?? 0)} kg</Td>
                   <Td><ShipmentStatusPill status={o.shipment_status} /></Td>
                   <Td className="text-right">
-                    <Button size="sm" onClick={() => ship(o)} disabled={busy === o.id}
+                    <Button size="sm" onClick={() => open(o)}
                       className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground h-9"
                       data-testid={`btn-ship-${o.order_number}`}>
-                      {busy === o.id ? <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" /> : <Truck className="w-3.5 h-3.5 mr-2" />}
-                      Buat Surat Jalan
+                      <ScanLine className="w-3.5 h-3.5 mr-2" /> Scan & Kirim
                     </Button>
                   </Td>
                 </tr>
@@ -364,7 +356,150 @@ function OutboundView({ salesOrders, shipments, createShipment }) {
           </table>
         </Card>
       )}
+
+      <OutboundDialog open={pickOpen} setOpen={setPickOpen}
+        order={picked ? (salesOrders.find((x) => x.id === picked.id) || picked) : null}
+        shipments={shipments}
+        onShip={async (roll_codes) => {
+          if (!picked) return;
+          try {
+            await createShipment({ order_id: picked.id, roll_codes });
+            toast.success(`Surat Jalan dibuat (${roll_codes.length} roll)`);
+            setPickOpen(false);
+          } catch (err) {
+            toast.error(err?.response?.data?.detail || "Gagal membuat Surat Jalan");
+          }
+        }} />
     </div>
+  );
+}
+
+function OutboundDialog({ open, setOpen, order, shipments, onShip }) {
+  const [selected, setSelected] = useState({});
+  const [scan, setScan] = useState("");
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    if (open && order) { setSelected({}); setScan(""); setTimeout(() => inputRef.current?.focus(), 60); }
+  }, [open, order?.id]); // eslint-disable-line
+
+  if (!order) return <Dialog open={open} onOpenChange={setOpen}><DialogContent className="rounded-none border-border max-w-3xl" /></Dialog>;
+
+  const items = order.items || [];
+  const unshipped = items.filter((it) => !it.shipped);
+  const byCode = Object.fromEntries(items.map((it) => [it.roll_code, it]));
+  const orderShipments = shipments.filter((s) => s.order_id === order.id).sort((a, b) => a.batch_number - b.batch_number);
+
+  const toggle = (code) => setSelected((s) => ({ ...s, [code]: !s[code] }));
+  const onScan = (e) => {
+    e?.preventDefault();
+    const code = scan.trim().toUpperCase();
+    if (!code) return;
+    const it = byCode[code];
+    if (!it) { toast.error(`${code} bukan bagian PO ${order.order_number}`); setScan(""); return; }
+    if (it.shipped) { toast.warning(`${code} sudah dikirim`); setScan(""); return; }
+    setSelected((s) => ({ ...s, [code]: true }));
+    toast.success(`+ ${code}`);
+    setScan(""); inputRef.current?.focus();
+  };
+
+  const chosen = unshipped.filter((it) => selected[it.roll_code]);
+  const chosenKg = chosen.reduce((a, it) => a + (parseFloat(it.kg) || 0), 0);
+  const willComplete = chosen.length === unshipped.length && unshipped.length > 0;
+
+  const submit = async () => {
+    if (chosen.length === 0) { toast.error("Pilih / scan minimal satu roll"); return; }
+    setBusy(true);
+    await onShip(chosen.map((it) => it.roll_code));
+    setBusy(false);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="rounded-none border-border max-w-3xl" data-testid="outbound-dialog">
+        <DialogHeader>
+          <DialogTitle className="font-display text-2xl tracking-tighter">Scan & Kirim · {order.order_number}</DialogTitle>
+          <DialogDescription className="font-mono text-[10px] tracking-[0.22em] uppercase">
+            {order.customer} · {unshipped.length} roll belum dikirim · Batch #{orderShipments.length + 1} · partial diperbolehkan
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={onScan} className="flex gap-2 items-end">
+          <div className="flex flex-col gap-1.5 flex-1">
+            <Label className="font-semibold text-sm">Scan QR Roll dari PO ini</Label>
+            <div className="relative">
+              <ScanLine className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Input ref={inputRef} value={scan} onChange={(e) => setScan(e.target.value.toUpperCase())}
+                placeholder="scan kode roll" autoComplete="off" spellCheck={false}
+                className="rounded-none border-border h-11 pl-9 font-mono uppercase tracking-wider" data-testid="outbound-scan-input" />
+            </div>
+          </div>
+          <Button type="submit" className="rounded-none bg-secondary hover:bg-secondary/85 text-secondary-foreground h-11 px-5" data-testid="outbound-scan-add">
+            <CheckCircle2 className="w-4 h-4 mr-2" /> Pilih
+          </Button>
+        </form>
+
+        <div className="border border-border" data-testid="outbound-roll-list">
+          <div className="px-3 py-2 border-b border-border bg-accent/30 text-[10px] tracking-[0.22em] uppercase text-muted-foreground font-mono">
+            Roll di PO · centang untuk kirim
+          </div>
+          <ScrollArea className="max-h-[280px]">
+            <ul className="divide-y divide-border">
+              {items.map((it) => {
+                const isSel = !!selected[it.roll_code];
+                return (
+                  <li key={it.roll_code}
+                    className={`px-3 py-2 flex items-center gap-3 ${it.shipped ? "opacity-50" : "cursor-pointer hover:bg-accent/40"}`}
+                    onClick={() => !it.shipped && toggle(it.roll_code)}
+                    data-testid={`outbound-item-${it.roll_code}`}>
+                    <div className={`w-5 h-5 border flex items-center justify-center shrink-0 ${isSel ? "bg-primary border-primary" : "border-border"}`}>
+                      {isSel && <CheckCircle2 className="w-3.5 h-3.5 text-primary-foreground" />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-mono text-xs font-bold truncate">{it.roll_code}</div>
+                      <div className="text-[11px] text-muted-foreground">{it.color} {it.fabric_type} · {it.kg} kg</div>
+                    </div>
+                    {it.shipped && <span className="font-mono text-[10px] tracking-[0.18em] uppercase text-[hsl(var(--success))]">Shipped</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          </ScrollArea>
+        </div>
+
+        <div className="flex items-center justify-between text-sm font-mono">
+          <span className="text-muted-foreground">Dipilih: <b className="text-foreground">{chosen.length}</b> roll · <b className="text-foreground">{chosenKg.toFixed(2)} kg</b></span>
+          {willComplete && <span className="text-[hsl(var(--success))] flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Batch ini menyelesaikan PO</span>}
+        </div>
+
+        {orderShipments.length > 0 && (
+          <div className="border border-border" data-testid="outbound-history">
+            <div className="px-3 py-2 border-b border-border bg-accent/30 text-[10px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Batch sebelumnya</div>
+            <ul className="divide-y divide-border">
+              {orderShipments.map((s) => (
+                <li key={s.id} className="px-3 py-2 flex items-center justify-between gap-2 text-sm">
+                  <span className="font-mono font-bold">{s.surat_jalan_no}</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">Batch #{s.batch_number} · {s.items.reduce((a, b) => a + b.quantity_rolls, 0)} roll · {(s.total_kg ?? 0)} kg</span>
+                  <Button size="sm" variant="outline" className="rounded-none border-border h-7" onClick={() => printSuratJalan(s, order)} data-testid={`btn-print-sj-${s.surat_jalan_no}`}>
+                    <FileDown className="w-3 h-3 mr-1" /> Export
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button variant="outline" className="rounded-none" onClick={() => setOpen(false)}>Tutup</Button>
+          <Button onClick={submit} disabled={chosen.length === 0 || busy}
+            className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground" data-testid="btn-save-shipment">
+            {busy ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Truck className="w-4 h-4 mr-2" />}
+            Buat Surat Jalan ({chosen.length})
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
