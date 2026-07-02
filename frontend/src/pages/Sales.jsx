@@ -250,7 +250,7 @@ export default function Sales({ activeSection }) {
                       </div>
                       <div className="flex flex-col gap-1">
                         <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Harga / Kg (IDR)</Label>
-                        <Input type="number" min="0" step="1000" value={l.unit_price}
+                        <Input type="number" min="0" step="any" value={l.unit_price}
                           onChange={(e) => setLine(i, { unit_price: e.target.value })}
                           className="rounded-none border-border h-9 font-mono" data-testid={`form-line-price-${i}`} />
                       </div>
@@ -471,7 +471,7 @@ function PayDialog({ open, setOpen, order, amount, setAmount, submitting, onSubm
               <span>New Total Paid (cumulative)</span>
               <span className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-normal">Total Pembayaran (kumulatif)</span>
             </Label>
-            <Input type="number" min={order.amount_paid || 0} max={order.total} step="1000"
+            <Input type="number" min={order.amount_paid || 0} max={order.total} step="any"
               value={amount} onChange={(e) => setAmount(e.target.value)}
               className="rounded-none border-border font-mono h-11" data-testid="payment-amount" required />
           </div>
@@ -584,7 +584,7 @@ function PriceRow({ p, onSave, fmtUpd }) {
       <Td mono>{p.roll_count}</Td>
       <Td mono>{(p.total_kg ?? 0)} kg</Td>
       <Td>
-        <Input type="number" min="0" step="1000" value={val} onChange={(e) => setVal(e.target.value)}
+        <Input type="number" min="0" step="any" value={val} onChange={(e) => setVal(e.target.value)}
           className="rounded-none border-border h-9 w-40 font-mono" data-testid={`price-input-${p.item_code}`} />
       </Td>
       <Td className="text-xs text-muted-foreground font-mono">

@@ -24,6 +24,14 @@ Build a modern, responsive ERP web app mockup for a textile manufacturing & reta
 - **Sales / Penjualan** — create sales orders, view orders ledger.
 - **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
 
+## Iteration 13 (2026-07) — Price Database + Customer Database + Scan-only Outbound
+
+- **Price Database (Sales)**: `GET /prices` (union of in-stock item groups + saved prices), `PUT /prices/{item_code}` (sales-only). UI mirrors the in-stock table (Code, Item, Rolls, Total Kg) + editable **Harga/Kg** input, last-update timestamp, Save button at right. Scanning a roll in Create Order **auto-fills the recommended price/kg** (editable).
+- **Customer Database (Sales)**: `GET /customers` aggregates purchase history per customer (orders, total value, paid, outstanding, late count, shipment breakdown pending/partial/complete + per-order list). Customers auto-added on order creation (upsert). Create-Order customer field has **datalist autocomplete**; unknown names used as-is.
+- **Outbound scan-only**: removed clickable checkbox selection — warehouse must SCAN each roll's QR to select (partial send preserved).
+- Fix: sales/price/payment number inputs `step="1000"`→`step="any"` (was blocking non-round prices).
+- Test report iteration_13 → **7/7 backend pytest + frontend E2E pass**; the one HIGH UI bug (step) fixed post-report.
+
 ## Iteration 12 (2026-07) — Partial-kg sale deducts roll weight + Partial Send restored
 
 - **Partial sale = weight deduction**: selling X kg from a roll no longer consumes the whole roll. `create_sales_order` atomically `$inc weight_kg -X` (guarded `weight_kg >= X`); roll stays `in_stock` with reduced remaining, so In-Stock total kg drops by X and the next scan's max = new remaining. Roll flips to `status=sold` (weight 0) only when fully sold. Rollback restores weight+status on failure.
