@@ -24,6 +24,12 @@ Build a modern, responsive ERP web app mockup for a textile manufacturing & reta
 - **Sales / Penjualan** — create sales orders, view orders ledger.
 - **Accounting / Akuntansi** — view revenue/expense transactions + summary cards.
 
+## Iteration 12 (2026-07) — Partial-kg sale deducts roll weight + Partial Send restored
+
+- **Partial sale = weight deduction**: selling X kg from a roll no longer consumes the whole roll. `create_sales_order` atomically `$inc weight_kg -X` (guarded `weight_kg >= X`); roll stays `in_stock` with reduced remaining, so In-Stock total kg drops by X and the next scan's max = new remaining. Roll flips to `status=sold` (weight 0) only when fully sold. Rollback restores weight+status on failure.
+- **Partial Send restored**: `POST /shipments {order_id, roll_codes?}` — warehouse scans/checkbox-selects a SUBSET of the PO's rolls to ship (partial allowed, multiple batches). Validated against PO membership (`bukan bagian dari PO`) and not-already-shipped (`sudah dikirim`). Order shipment_status flows pending → partial_send → complete; batches get SJ-{order}-01, -02…
+- Frontend: OutboundDialog (scan + checkbox partial select), Sales kg default/max = roll remaining. Seed has a partial-shipment demo (SO-1002). Test report iteration_12 → **9/9 backend + frontend E2E, zero issues**.
+
 ## Iteration 11 (2026-07) — Sales Roll-Scan (per-kg) + One-Click Outbound + Per-Roll QR Print + Item Master removed
 
 - **Sales reworked**: create order by scanning/typing a roll's unique QR (no fabric/color dropdowns). Only `in_stock` rolls addable. Line qty = **kg** (default = full roll weight, editable, cannot exceed roll weight). Price is **per kg**; order total = Σ(kg×price). Scanned rolls are **committed** to the order (roll status `in_stock→sold`, race-safe per-roll claim). `SalesItemScan{roll_code,kg,unit_price}`.
