@@ -1,17 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException
 
-from core import (db, FABRIC_CODES, COLOR_CODES, decode_item_code, get_current_user)
+from core import (db, FABRIC_CODES, COLOR_CODES, YARN_CODES, decode_item_code, get_current_user)
 
 router = APIRouter()
 
 
 @router.get("/items/catalog")
 async def item_catalog(_u: dict = Depends(get_current_user)):
-    """Full catalog of valid fabric+color combinations as item codes."""
+    """Full catalog of valid gramasi+yarn+color combinations as item codes."""
     catalog = []
-    for f, fc in FABRIC_CODES.items():
-        for c, cc in COLOR_CODES.items():
-            catalog.append({"item_code": f"{fc}-{cc}", "fabric_type": f, "color": c})
+    for g, gc in FABRIC_CODES.items():
+        for y, yc in YARN_CODES.items():
+            for c, cc in COLOR_CODES.items():
+                catalog.append({"item_code": f"{gc}-{yc}-{cc}", "fabric_type": g, "yarn": y, "color": c})
     return catalog
 
 

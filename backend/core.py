@@ -47,30 +47,47 @@ COLOR_CODES = {
 FABRIC_BY_CODE = {v: k for k, v in FABRIC_CODES.items()}
 COLOR_BY_CODE = {v: k for k, v in COLOR_CODES.items()}
 
+# Yarn type -> 3-letter code (part of the item code)
+YARN_CODES = {
+    "Sunson": "SUN", "DMC": "DMC", "SuperBTX": "SBX", "Unico": "UNI", "Jawa": "JAW",
+}
+YARN_BY_CODE = {v: k for k, v in YARN_CODES.items()}
 
-def make_item_code(fabric_type: str, color: str) -> str:
-    f = (fabric_type or "").strip()
+
+def make_item_code(gramasi: str, yarn: str, color: str) -> str:
+    g = (gramasi or "").strip()
+    y = (yarn or "").strip()
     c = (color or "").strip()
-    if len(f) < 3:
-        raise HTTPException(status_code=400, detail="fabric_type must be at least 3 characters")
+    if len(g) < 3:
+        raise HTTPException(status_code=400, detail="gramasi must be at least 3 characters")
     if len(c) < 3:
         raise HTTPException(status_code=400, detail="color must be at least 3 characters")
-    fc = FABRIC_CODES.get(f, f[:3].upper())
+    gc = FABRIC_CODES.get(g, g[:3].upper())
+    yc = YARN_CODES.get(y, y[:3].upper()) if y else ""
     cc = COLOR_CODES.get(c, c.replace(" ", "")[:3].upper())
-    return f"{fc}-{cc}"
+    return f"{gc}-{yc}-{cc}" if yc else f"{gc}-{cc}"
 
 
 def decode_item_code(code: str) -> Optional[dict]:
     if not code or "-" not in code:
         return None
     parts = code.upper().split("-")
-    if len(parts) != 2:
-        return None
-    f = FABRIC_BY_CODE.get(parts[0])
-    c = COLOR_BY_CODE.get(parts[1])
-    if not f or not c:
-        return None
-    return {"item_code": code.upper(), "fabric_type": f, "color": c}
+    # New format: GRAMASI-YARN-COLOR
+    if len(parts) == 3:
+        g = FABRIC_BY_CODE.get(parts[0])
+        y = YARN_BY_CODE.get(parts[1])
+        c = COLOR_BY_CODE.get(parts[2])
+        if not g or not c:
+            return None
+        return {"item_code": code.upper(), "fabric_type": g, "yarn": y, "color": c}
+    # Legacy format: GRAMASI-COLOR
+    if len(parts) == 2:
+        g = FABRIC_BY_CODE.get(parts[0])
+        c = COLOR_BY_CODE.get(parts[1])
+        if not g or not c:
+            return None
+        return {"item_code": code.upper(), "fabric_type": g, "color": c}
+    return None
 
 
 def make_roll_code(item_code: str, produced_at: datetime, roll_number: int) -> str:

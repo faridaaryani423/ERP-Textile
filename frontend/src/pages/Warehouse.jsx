@@ -18,7 +18,7 @@ import {
 import { fmtIDR } from "../lib/payment.jsx";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
-const ROLL_CODE_PATTERN = /^[A-Z0-9]{2,5}-[A-Z0-9]{2,5}-\d{12}-\d{2,}$/;
+const ROLL_CODE_PATTERN = /^[A-Z0-9]{2,5}-[A-Z0-9]{2,5}-[A-Z0-9]{2,5}-\d{12}-\d{2,}$/;
 
 export default function Warehouse({ activeSection }) {
   const { stock, inbound, salesOrders, shipments, createShipment, scanInRoll } = useApp();

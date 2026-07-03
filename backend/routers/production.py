@@ -39,14 +39,14 @@ async def list_productions(status: Optional[str] = None, _u: dict = Depends(get_
     if status: q["status"] = status
     docs = await db.productions.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
     for d in docs:
-        d.setdefault("item_code", make_item_code(d.get("fabric_type", "Cotton"), d.get("color", "Ivory White")))
+        d.setdefault("item_code", make_item_code(d.get("fabric_type", "280"), d.get("operator", "Sunson"), d.get("color", "HITAM 516")))
         await attach_received(d)
     return docs
 
 
 @router.post("/productions")
 async def create_production(payload: ProductionCreate, _u: dict = Depends(require_roles("production"))):
-    item_code = make_item_code(payload.fabric_type, payload.color)
+    item_code = make_item_code(payload.fabric_type, payload.operator, payload.color)
     item = {
         "id": make_id(),
         "item_code": item_code,
@@ -100,7 +100,7 @@ async def update_production_progress(prod_id: str, payload: ProductionProgress, 
         raise HTTPException(400, f"Cannot add {delta} rolls; only {total - prev} remaining of {total}")
     now_dt = datetime.now(timezone.utc)
     ts = now_dt.isoformat()
-    item_code = prod.get("item_code") or make_item_code(prod["fabric_type"], prod["color"])
+    item_code = prod.get("item_code") or make_item_code(prod["fabric_type"], prod.get("operator", "Sunson"), prod["color"])
     created_codes = []
     for i, w in enumerate(weights):
         rn = prev + 1 + i

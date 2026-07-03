@@ -50,7 +50,7 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
         t1 = (base_time + timedelta(minutes=15 * i))
         t2 = (base_time + timedelta(hours=2, minutes=10 * i))
         pid = make_id()
-        code = make_item_code(f, col)
+        code = make_item_code(f, line, col)
         updates = []
         if made > 0:
             updates = [{"at": t1.isoformat(), "from": 0, "to": made, "delta": made,
@@ -73,21 +73,23 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
         })
 
     # ---- Standalone in-stock rolls (no production trace) ----
-    in_stocks = [("230", "PUTIH 138", 60), ("280", "MAROON", 20),
-                 ("280", "NEVY", 80), ("200", "NEVY", 30)]
-    for i, (f, c, q) in enumerate(in_stocks):
+    # (gramasi, color, yarn, qty)
+    in_stocks = [("230", "PUTIH 138", "DMC", 60), ("280", "MAROON", "Sunson", 20),
+                 ("280", "NEVY", "Sunson", 80), ("200", "NEVY", "Sunson", 30)]
+    for i, (f, c, y, q) in enumerate(in_stocks):
         t = (base_time + timedelta(hours=1, minutes=20 * i))
-        await make_rolls(None, make_item_code(f, c), f, c, q, t, "in_stock", received_dt=t, start_n=1)
+        await make_rolls(None, make_item_code(f, y, c), f, c, q, t, "in_stock", received_dt=t, start_n=1)
 
     # ---- Seed recommended prices per kg (by item code) ----
+    # (gramasi, color, yarn, price)
     seed_prices = [
-        ("230", "PUTIH 138", 65000.0), ("200", "NEVY", 68000.0),
-        ("280", "NEVY", 55000.0), ("280", "MAROON", 120000.0),
-        ("200", "HIJAU MINT", 72000.0), ("280", "DARK GREY", 90000.0),
+        ("230", "PUTIH 138", "DMC", 65000.0), ("200", "NEVY", "Sunson", 68000.0),
+        ("280", "NEVY", "Sunson", 55000.0), ("280", "MAROON", "Sunson", 120000.0),
+        ("200", "HIJAU MINT", "SuperBTX", 72000.0), ("280", "DARK GREY", "Unico", 90000.0),
     ]
-    for f, c, p in seed_prices:
+    for f, c, y, p in seed_prices:
         await db.prices.insert_one({
-            "id": make_id(), "item_code": make_item_code(f, c), "fabric_type": f, "color": c,
+            "id": make_id(), "item_code": make_item_code(f, y, c), "fabric_type": f, "color": c,
             "price_per_kg": p, "updated_at": (base_time + timedelta(hours=1)).isoformat()})
 
     # ---- Helper: claim N in-stock rolls into an order (full roll sold => consumed) ----
@@ -134,10 +136,10 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
     # ---- Sales orders (roll-scan, priced per kg) ----
     # (customer, [(item_code, roll_count, price_per_kg)], days_due, paid_ratio, ship_mode)
     sales = [
-        ("PT Bumi Tekstil", [("230-PTH13", 8, 65000.0), ("200-NEV", 5, 65000.0)],  7,  1.0, "full"),
-        ("CV Sandang Jaya", [("280-NEV", 10, 55000.0)],                            3,  0.4, "partial"),
-        ("Toko Kain Sari",  [("280-MRN", 4, 120000.0)],                           -2,  0.0, None),
-        ("PT Mode Indah",   [("200-HJM", 5, 72000.0), ("280-DKG", 6, 90000.0)],  14,  0.0, None),
+        ("PT Bumi Tekstil", [("230-DMC-PTH13", 8, 65000.0), ("200-SUN-NEV", 5, 65000.0)],  7,  1.0, "full"),
+        ("CV Sandang Jaya", [("280-SUN-NEV", 10, 55000.0)],                            3,  0.4, "partial"),
+        ("Toko Kain Sari",  [("280-SUN-MRN", 4, 120000.0)],                           -2,  0.0, None),
+        ("PT Mode Indah",   [("200-SBX-HJM", 5, 72000.0), ("280-UNI-DKG", 6, 90000.0)],  14,  0.0, None),
     ]
     for i, (cust, specs, days, paid_ratio, ship_mode) in enumerate(sales):
         t = (base_time + timedelta(hours=4, minutes=15 * i)).isoformat()

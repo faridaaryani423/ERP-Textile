@@ -1,6 +1,14 @@
 # TEXTILA ERP — Textile Manufacturing & Retail (Mockup → MVP)
 
 
+## Iteration 17 (2026-07) — Item code now includes yarn type (gramasi-benang-warna-timestamp-urutan)
+
+- **Format kode barang baru**: `GRAMASI-YARN-COLOR` (mis. `280-SUN-HTM5`). Roll code = `GRAMASI-YARN-COLOR-YYYYMMDDHHMM-NN` (mis. `200-JAW-KNG-202607031213-01`).
+- **Kode jenis benang (3 huruf)**: Sunson→SUN, DMC→DMC, SuperBTX→SBX, Unico→UNI, Jawa→JAW. Ditambahkan `YARN_CODES`/`YARN_BY_CODE` di `core.py` + `frontend/src/lib/itemCode.js`.
+- `make_item_code(gramasi, yarn, color)` (backend) & `makeItemCode(gramasi, yarn, color)` (frontend); `decode_item_code`/`decodeItemCode` parse 3 segmen (backward-compatible dengan 2-segmen lama). `ROLL_CODE_PATTERN` di Warehouse ditambah 1 segmen. Item catalog kini 3 gramasi × 5 benang × 33 warna = **495 kombinasi**. Semua caller diupdate (production create/progress/list, server startup backfill, seed prods/in_stocks/prices/sales).
+- Verifikasi: catalog=495; alur produksi→progress→scan-in→sales potong-kg PASS via curl dengan kode 4-segmen; UI preview `280-SUN-HTM5` berubah sesuai benang, tabel produksi menampilkan kode 3-part; 0 console error.
+
+
 ## Iteration 16 (2026-07) — Gramasi replaces fabric type + QR/Barcode print choice
 
 - **Gramasi menggantikan "jenis bahan"**: field Fabric Type diganti menjadi **Gramasi** (Select: 280 / 230 / 200 gsm). `FABRIC_CODES` di `core.py` + `frontend/src/lib/itemCode.js` = `{"280":"280","230":"230","200":"200"}`; item catalog kini 3 gramasi × 33 warna = **99 kombinasi**. Item code contoh `280-HTM5`; `decode_item_code`/roll-code pattern menerima prefix numerik. Seluruh tampilan `{color} {fabric_type}` diubah jadi `{color} · {fabric_type} gsm`. Seed data + kode item (produksi, stok, harga, sales order) diperbarui ke gramasi. Backend field name tetap `fabric_type` (menyimpan nilai gramasi) — tidak ada perubahan skema.

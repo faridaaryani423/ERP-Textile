@@ -53,11 +53,11 @@ async def startup():
             await db.users.update_one({"_id": u["_id"]}, {"$set": {"email": new_email}})
 
     # Backfill item_code on legacy productions/stock
-    async for p in db.productions.find({"item_code": {"$exists": False}}, {"_id": 1, "fabric_type": 1, "color": 1}):
-        code = make_item_code(p.get("fabric_type", "Cotton"), p.get("color", "Ivory White"))
+    async for p in db.productions.find({"item_code": {"$exists": False}}, {"_id": 1, "fabric_type": 1, "color": 1, "operator": 1}):
+        code = make_item_code(p.get("fabric_type", "280"), p.get("operator", "Sunson"), p.get("color", "HITAM 516"))
         await db.productions.update_one({"_id": p["_id"]}, {"$set": {"item_code": code}})
-    async for s in db.stock.find({"item_code": {"$exists": False}}, {"_id": 1, "fabric_type": 1, "color": 1}):
-        code = make_item_code(s.get("fabric_type", "Cotton"), s.get("color", "Ivory White"))
+    async for s in db.stock.find({"item_code": {"$exists": False}}, {"_id": 1, "fabric_type": 1, "color": 1, "operator": 1}):
+        code = make_item_code(s.get("fabric_type", "280"), s.get("operator", "Sunson"), s.get("color", "HITAM 516"))
         await db.stock.update_one({"_id": s["_id"]}, {"$set": {"item_code": code}})
 
     admin_email = os.environ.get("ADMIN_EMAIL", "owner@twintextil.co.id").lower().strip()

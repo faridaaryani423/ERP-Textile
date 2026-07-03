@@ -54,7 +54,7 @@ export default function Production({ activeSection }) {
     api.itemTypes().then(setTypes).catch(() => setTypes({ fabrics: FABRICS, colors: COLORS }));
   }, [productions.length]);
 
-  const previewCode = makeItemCode(form.fabric_type, form.color);
+  const previewCode = makeItemCode(form.fabric_type, form.operator, form.color);
   const active = filteredProductions.filter((p) => p.status === "active" || p.status === "partial_complete");
   const completed = filteredProductions.filter((p) => p.status === "completed");
 
