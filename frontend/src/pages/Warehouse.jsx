@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/AppContext";
 import { QRCodeSVG } from "qrcode.react";
+import Barcode from "react-barcode";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { Button } from "../components/ui/button";
@@ -12,7 +13,7 @@ import { ScrollArea } from "../components/ui/scroll-area";
 import { toast } from "sonner";
 import {
   Warehouse as WarehouseIcon, Loader2, ScanLine, Truck, CheckCircle2,
-  FileDown, QrCode, PackageCheck, Boxes, Printer,
+  FileDown, QrCode, PackageCheck, Boxes, Printer, Barcode as BarcodeIcon,
 } from "lucide-react";
 import { fmtIDR } from "../lib/payment.jsx";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
@@ -141,7 +142,7 @@ function InboundView({ inbound, scanInRoll }) {
               {inbound.map((g) => (
                 <tr key={g.item_code} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`pending-row-${g.item_code}`}>
                   <Td mono className="font-bold tracking-wider">{g.item_code}</Td>
-                  <Td>{g.color} {g.fabric_type}</Td>
+                  <Td>{g.color} · {g.fabric_type} gsm</Td>
                   <Td mono className="text-base font-semibold">{g.roll_count}</Td>
                   <Td mono>{g.total_kg.toFixed(2)} kg</Td>
                 </tr>
@@ -187,7 +188,7 @@ function InStockView({ stock }) {
             {stock.map((g) => (
               <tr key={g.item_code} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`instock-row-${g.item_code}`}>
                 <Td mono className="font-bold">{g.item_code}</Td>
-                <Td>{g.color} {g.fabric_type}</Td>
+                <Td>{g.color} · {g.fabric_type} gsm</Td>
                 <Td mono className="text-base font-semibold">{g.roll_count}</Td>
                 <Td mono>{g.total_kg.toFixed(2)} kg</Td>
                 <Td className="text-right">
@@ -206,25 +207,49 @@ function InStockView({ stock }) {
   );
 }
 
-/* ===================== Roll Detail Dialog (QR per roll) ===================== */
+/* ===================== Roll Detail Dialog (QR / Barcode per roll) ===================== */
 function RollDetailDialog({ group, open, setOpen }) {
+  const [codeType, setCodeType] = useState("qr");
   if (!group) return null;
   const fmt = (iso) => iso ? new Date(iso).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "short" }) : "—";
+  const isQR = codeType === "qr";
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="rounded-none border-border max-w-2xl" data-testid="roll-detail-dialog">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl tracking-tighter">{group.item_code}</DialogTitle>
           <DialogDescription className="font-mono text-[10px] tracking-[0.22em] uppercase">
-            {group.color} {group.fabric_type} · {group.roll_count} roll · {group.total_kg.toFixed(2)} kg
+            {group.color} · {group.fabric_type} gsm · {group.roll_count} roll · {group.total_kg.toFixed(2)} kg
           </DialogDescription>
         </DialogHeader>
+
+        {/* Code type switch — QR (default) or Barcode for scanners that can't read QR */}
+        <div className="flex items-center gap-2" data-testid="code-type-switch">
+          <span className="font-mono text-[10px] tracking-[0.2em] uppercase text-muted-foreground mr-1">Jenis Kode</span>
+          <Button size="sm" variant={isQR ? "default" : "outline"}
+            className={`rounded-none h-8 ${isQR ? "bg-primary text-primary-foreground" : "border-border"}`}
+            onClick={() => setCodeType("qr")} data-testid="btn-codetype-qr">
+            <QrCode className="w-3.5 h-3.5 mr-1.5" /> QR
+          </Button>
+          <Button size="sm" variant={!isQR ? "default" : "outline"}
+            className={`rounded-none h-8 ${!isQR ? "bg-primary text-primary-foreground" : "border-border"}`}
+            onClick={() => setCodeType("barcode")} data-testid="btn-codetype-barcode">
+            <BarcodeIcon className="w-3.5 h-3.5 mr-1.5" /> Barcode
+          </Button>
+        </div>
+
         <ScrollArea className="max-h-[60vh]">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" data-testid="roll-detail-grid">
             {group.rolls.map((r) => (
               <div key={r.roll_code} className="border border-border p-3 flex gap-3 items-center" data-testid={`roll-card-${r.roll_code}`}>
                 <div className="bg-white p-1.5 border border-border shrink-0">
-                  <QRCodeSVG value={r.roll_code} size={64} level="M" />
+                  {/* Both codes rendered; only the selected one is shown, both remain in DOM for print */}
+                  <div className="qr-host" style={{ display: isQR ? "block" : "none" }}>
+                    <QRCodeSVG value={r.roll_code} size={64} level="M" />
+                  </div>
+                  <div className="bc-host" style={{ display: isQR ? "none" : "block" }}>
+                    <Barcode value={r.roll_code} format="CODE128" width={1} height={44} fontSize={9} margin={0} displayValue={false} />
+                  </div>
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="font-mono text-xs font-bold truncate">{r.roll_code}</div>
@@ -234,8 +259,8 @@ function RollDetailDialog({ group, open, setOpen }) {
                   </div>
                 </div>
                 <Button size="icon" variant="outline" className="rounded-none h-8 w-8 shrink-0"
-                  onClick={() => printRollLabel(r)} data-testid={`btn-roll-print-${r.roll_code}`}>
-                  <QrCode className="w-3.5 h-3.5" />
+                  onClick={() => printRollLabel(r, group, codeType)} data-testid={`btn-roll-print-${r.roll_code}`}>
+                  {isQR ? <QrCode className="w-3.5 h-3.5" /> : <BarcodeIcon className="w-3.5 h-3.5" />}
                 </Button>
               </div>
             ))}
@@ -244,8 +269,8 @@ function RollDetailDialog({ group, open, setOpen }) {
         <DialogFooter>
           <Button variant="outline" className="rounded-none" onClick={() => setOpen(false)}>Tutup</Button>
           <Button className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground"
-            onClick={() => printAllRolls(group)} data-testid="btn-print-all-qr">
-            <Printer className="w-4 h-4 mr-2" /> Print Semua QR ({group.roll_count})
+            onClick={() => printAllRolls(group, codeType)} data-testid="btn-print-all-qr">
+            <Printer className="w-4 h-4 mr-2" /> Print Semua {isQR ? "QR" : "Barcode"} ({group.roll_count})
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -457,7 +482,7 @@ function OutboundDialog({ open, setOpen, order, shipments, onShip }) {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="font-mono text-xs font-bold truncate">{it.roll_code}</div>
-                      <div className="text-[11px] text-muted-foreground">{it.color} {it.fabric_type} · {it.kg} kg</div>
+                      <div className="text-[11px] text-muted-foreground">{it.color} · {it.fabric_type} gsm · {it.kg} kg</div>
                     </div>
                     {it.shipped
                       ? <span className="font-mono text-[10px] tracking-[0.18em] uppercase text-[hsl(var(--success))]">Shipped</span>
@@ -514,12 +539,14 @@ function ShipmentStatusPill({ status }) {
   return <span className={`inline-flex items-center px-2 py-0.5 border ${m.cls} font-mono text-[10px] tracking-[0.18em] uppercase`}>{m.txt}</span>;
 }
 
-/* Print a single roll QR label */
-function printRollLabel(roll) {
+/* Print a single roll label (QR or Barcode) */
+function printRollLabel(roll, group, codeType = "qr") {
   const w = window.open("", "_blank", "width=480,height=640");
   if (!w) return;
-  const svg = document.querySelector(`[data-testid="roll-card-${roll.roll_code}"] svg`);
-  const qr = svg ? svg.outerHTML : "";
+  const host = codeType === "qr" ? ".qr-host" : ".bc-host";
+  const svg = document.querySelector(`[data-testid="roll-card-${roll.roll_code}"] ${host} svg`);
+  const code = svg ? svg.outerHTML : "";
+  const gram = group ? group.fabric_type : roll.fabric_type;
   w.document.write(`<!DOCTYPE html><html><head><title>${roll.roll_code}</title>
     <style>
       body{font-family:'Courier New',monospace;padding:8mm;color:#111}
@@ -529,13 +556,14 @@ function printRollLabel(roll) {
       .kg{font-size:34px;font-weight:900;margin:2mm 0}
       .kv{font-size:12px;margin:2px 0}
       .qr{display:flex;justify-content:center;margin:4mm 0}
+      .qr svg{max-width:100%}
       @media print{.noprint{display:none}}
     </style></head><body>
     <div class="wrap">
       <h1>TWIN TEXTIL</h1>
-      <div class="qr">${qr}</div>
+      <div class="qr">${code}</div>
       <div class="code">${roll.roll_code}</div>
-      <div class="kv"><b>${roll.color} ${roll.fabric_type}</b></div>
+      <div class="kv"><b>${roll.color} · ${gram} gsm</b></div>
       <div class="kg">${roll.weight_kg} kg</div>
       <div class="kv">CV TWIN TEXTIL</div>
     </div>
@@ -545,33 +573,37 @@ function printRollLabel(roll) {
   w.document.close();
 }
 
-/* Print ALL roll QR labels of a group in one sheet (grid) */
-function printAllRolls(group) {
+/* Print ALL roll labels of a group in one sheet (QR grid or Barcode list) */
+function printAllRolls(group, codeType = "qr") {
   const w = window.open("", "_blank", "width=1000,height=1200");
   if (!w) return;
+  const host = codeType === "qr" ? ".qr-host" : ".bc-host";
   const cards = group.rolls.map((r) => {
-    const svg = document.querySelector(`[data-testid="roll-card-${r.roll_code}"] svg`);
-    const qr = svg ? svg.outerHTML : "";
+    const svg = document.querySelector(`[data-testid="roll-card-${r.roll_code}"] ${host} svg`);
+    const code = svg ? svg.outerHTML : "";
     return `<div class="label">
-      <div class="qr">${qr}</div>
+      <div class="qr">${code}</div>
       <div class="code">${r.roll_code}</div>
-      <div class="kv"><b>${group.color} ${group.fabric_type}</b></div>
+      <div class="kv"><b>${group.color} · ${group.fabric_type} gsm</b></div>
       <div class="kg">${r.weight_kg} kg</div>
     </div>`;
   }).join("");
-  w.document.write(`<!DOCTYPE html><html><head><title>QR ${group.item_code} (${group.roll_count})</title>
+  const cols = codeType === "qr" ? 3 : 2;
+  const label = codeType === "qr" ? "QR" : "Barcode";
+  w.document.write(`<!DOCTYPE html><html><head><title>${label} ${group.item_code} (${group.roll_count})</title>
     <style>
       body{font-family:'Courier New',monospace;padding:8mm;color:#111}
       .head{font-family:Helvetica,Arial,sans-serif;font-weight:900;letter-spacing:-.03em;font-size:18px;margin-bottom:6mm}
-      .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6mm}
+      .grid{display:grid;grid-template-columns:repeat(${cols},1fr);gap:6mm}
       .label{border:2px solid #111;padding:4mm;text-align:center;break-inside:avoid}
       .qr{display:flex;justify-content:center;margin:2mm 0}
+      .qr svg{max-width:100%}
       .code{font-size:11px;font-weight:900;letter-spacing:.02em;word-break:break-all;margin:2mm 0}
       .kg{font-size:22px;font-weight:900;margin:1mm 0}
       .kv{font-size:11px}
       @media print{.noprint{display:none}}
     </style></head><body>
-    <div class="head">TWIN TEXTIL · ${group.item_code} · ${group.color} ${group.fabric_type} · ${group.roll_count} roll</div>
+    <div class="head">TWIN TEXTIL · ${group.item_code} · ${group.color} · ${group.fabric_type} gsm · ${group.roll_count} roll</div>
     <div class="grid">${cards}</div>
     <button class="noprint" onclick="window.print()" style="margin:8mm 0;padding:10px 20px;font-weight:700">Print Semua</button>
     <script>setTimeout(()=>window.print(),500)<\/script>
@@ -591,7 +623,7 @@ function printSuratJalan(shipment, order) {
       <tr>
         <td>${idx}</td>
         <td class="mono"><b>${it.item_code}</b></td>
-        <td>${it.color} ${it.fabric_type}</td>
+        <td>${it.color} · ${it.fabric_type} gsm</td>
         <td class="num">${it.quantity_rolls}</td>
         <td class="num">${(it.total_kg ?? 0)} kg</td>
       </tr>`;

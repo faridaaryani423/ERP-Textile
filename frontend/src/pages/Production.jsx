@@ -18,13 +18,14 @@ import { RollDetailDialog } from "./Warehouse";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
 const YARN_TYPES = ["Sunson", "DMC", "SuperBTX", "Unico", "Jawa"];
+const GRAMMAGE_OPTIONS = ["280", "230", "200"];
 
 export default function Production({ activeSection }) {
   const { productions, createProduction, updateProductionProgress } = useApp();
   const dr = useDateRange(7);
   const filteredProductions = dr.filter(productions, "created_at");
   const [form, setForm] = useState({
-    fabric_type: "Cotton", color: "HITAM 516",
+    fabric_type: "280", color: "HITAM 516",
     quantity_rolls: "", operator: "Sunson",
   });
   const [submitting, setSubmitting] = useState(false);
@@ -64,7 +65,7 @@ export default function Production({ activeSection }) {
     setSubmitting(true);
     try {
       await createProduction({ ...form, quantity_rolls: q });
-      toast.success(`Production started: ${q} rolls of ${form.color} ${form.fabric_type} [${previewCode}]`);
+      toast.success(`Production started: ${q} rolls of ${form.color} ${form.fabric_type}gsm [${previewCode}]`);
       setForm((f) => ({ ...f, quantity_rolls: "" }));
     } catch (_e) {
       toast.error("Failed to create production");
@@ -113,19 +114,13 @@ export default function Production({ activeSection }) {
             </div>
           </div>
           <form onSubmit={onSubmit} className="p-6 grid grid-cols-1 md:grid-cols-5 gap-4" data-testid="production-form">
-            <Field label="Fabric Type" sub="Jenis Kain · ketik bebas atau pilih">
-              <Input
-                list="fabric-options"
-                value={form.fabric_type}
-                onChange={(e) => setForm({ ...form, fabric_type: e.target.value })}
-                placeholder="Type or pick a fabric"
-                className="rounded-none border-border"
-                data-testid="input-fabric-type"
-                required
-              />
-              <datalist id="fabric-options">
-                {types.fabrics.map((f) => <option key={f} value={f} />)}
-              </datalist>
+            <Field label="Gramasi" sub="Gramasi (gsm)">
+              <Select value={form.fabric_type} onValueChange={(v) => setForm({ ...form, fabric_type: v })}>
+                <SelectTrigger className="rounded-none border-border" data-testid="select-gramasi"><SelectValue /></SelectTrigger>
+                <SelectContent className="rounded-none">
+                  {GRAMMAGE_OPTIONS.map((g) => <SelectItem key={g} value={g} className="rounded-none">{g}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </Field>
             <Field label="Color" sub="Warna · ketik bebas atau pilih">
               <Input
@@ -188,7 +183,7 @@ export default function Production({ activeSection }) {
             <table className="w-full text-sm" data-testid="active-production-table">
               <thead>
                 <tr className="border-b border-border bg-accent/30">
-                  <Th>Code</Th><Th>Fabric</Th><Th>Color</Th><Th>Rolls</Th><Th>Benang</Th><Th>Started</Th><Th className="text-right">Action</Th>
+                  <Th>Code</Th><Th>Gramasi</Th><Th>Color</Th><Th>Rolls</Th><Th>Benang</Th><Th>Started</Th><Th className="text-right">Action</Th>
                 </tr>
               </thead>
               <tbody>
@@ -198,7 +193,7 @@ export default function Production({ activeSection }) {
                 {active.map((p) => (
                   <tr key={p.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`production-row-${p.id}`}>
                     <Td mono className="font-bold tracking-wider">{p.item_code}</Td>
-                    <Td>{p.fabric_type}</Td><Td>{p.color}</Td>
+                    <Td>{p.fabric_type} gsm</Td><Td>{p.color}</Td>
                     <Td mono className="text-base font-semibold">
                       <span className={p.completed_rolls > 0 ? "text-secondary" : ""}>{p.completed_rolls || 0}</span>
                       <span className="text-muted-foreground"> / {p.quantity_rolls}</span>
@@ -260,7 +255,7 @@ export default function Production({ activeSection }) {
                 {completed.map((p) => (
                   <tr key={p.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`history-row-${p.id}`}>
                     <Td mono className="font-bold">{p.item_code}</Td>
-                    <Td>{p.color} {p.fabric_type}</Td>
+                    <Td>{p.color} · {p.fabric_type} gsm</Td>
                     <Td mono className="font-semibold">{p.quantity_rolls}</Td>
                     <Td mono className={p.received_count != null ? (p.received_count < p.quantity_rolls ? "text-[hsl(var(--warning))] font-semibold" : "text-[hsl(var(--success))] font-semibold") : "text-muted-foreground"}>
                       {p.received_count != null ? p.received_count : "—"}
@@ -399,7 +394,7 @@ function ProgressDialog({ open, setOpen, item, onSubmit }) {
             <TrendingUp className="w-5 h-5 text-secondary" /> {completeMode ? "Selesaikan Produksi" : "Update Progress"} · {item.item_code}
           </DialogTitle>
           <DialogDescription className="font-mono text-[10px] tracking-[0.22em] uppercase">
-            {item.color} {item.fabric_type} · {prev}/{total} roll selesai · sisa {remaining}
+            {item.color} · {item.fabric_type} gsm · {prev}/{total} roll selesai · sisa {remaining}
           </DialogDescription>
         </DialogHeader>
 

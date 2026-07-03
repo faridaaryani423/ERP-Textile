@@ -239,7 +239,7 @@ export default function Sales({ activeSection }) {
                       </div>
                       <div className="flex flex-col gap-1">
                         <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Item</Label>
-                        <div className="h-9 px-2 border border-border bg-accent/20 text-sm flex items-center">{l.color} {l.fabric_type}</div>
+                        <div className="h-9 px-2 border border-border bg-accent/20 text-sm flex items-center">{l.color} · {l.fabric_type} gsm</div>
                       </div>
                       <div className="flex flex-col gap-1">
                         <Label className="text-[9px] tracking-[0.22em] uppercase text-muted-foreground font-mono">Kg (max {l.roll_weight_kg})</Label>
@@ -366,7 +366,7 @@ function SalesOrderList({ orders, onPay }) {
                           {o.items.map((it, i) => (
                             <tr key={i} className="border-t border-border/60">
                               <td className="py-1 font-mono font-bold">{it.roll_code || it.item_code}</td>
-                              <td className="py-1">{it.color} {it.fabric_type}</td>
+                              <td className="py-1">{it.color} · {it.fabric_type} gsm</td>
                               <td className="py-1 text-right font-mono">{it.kg}</td>
                               <td className="py-1 text-right font-mono">{fmtIDR(it.unit_price)}</td>
                               <td className="py-1 text-right font-mono">{fmtIDR(it.line_total ?? (it.kg * it.unit_price))}</td>
@@ -580,7 +580,7 @@ function PriceRow({ p, onSave, fmtUpd }) {
   return (
     <tr className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`price-row-${p.item_code}`}>
       <Td mono className="font-bold">{p.item_code}</Td>
-      <Td>{p.color} {p.fabric_type}</Td>
+      <Td>{p.color} · {p.fabric_type} gsm</Td>
       <Td mono>{p.roll_count}</Td>
       <Td mono>{(p.total_kg ?? 0)} kg</Td>
       <Td>

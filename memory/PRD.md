@@ -1,6 +1,13 @@
 # TEXTILA ERP — Textile Manufacturing & Retail (Mockup → MVP)
 
 
+## Iteration 16 (2026-07) — Gramasi replaces fabric type + QR/Barcode print choice
+
+- **Gramasi menggantikan "jenis bahan"**: field Fabric Type diganti menjadi **Gramasi** (Select: 280 / 230 / 200 gsm). `FABRIC_CODES` di `core.py` + `frontend/src/lib/itemCode.js` = `{"280":"280","230":"230","200":"200"}`; item catalog kini 3 gramasi × 33 warna = **99 kombinasi**. Item code contoh `280-HTM5`; `decode_item_code`/roll-code pattern menerima prefix numerik. Seluruh tampilan `{color} {fabric_type}` diubah jadi `{color} · {fabric_type} gsm`. Seed data + kode item (produksi, stok, harga, sales order) diperbarui ke gramasi. Backend field name tetap `fabric_type` (menyimpan nilai gramasi) — tidak ada perubahan skema.
+- **Pilihan QR atau Barcode saat print/export**: `RollDetailDialog` (dipakai di Warehouse In-Stock "Lihat Roll" & Production "QR Roll") kini punya switch **Jenis Kode: QR / Barcode** (`data-testid` code-type-switch, btn-codetype-qr, btn-codetype-barcode). Setiap kartu roll me-render QR + Barcode (CODE128 via react-barcode), hanya yang dipilih ditampilkan (keduanya tetap di DOM untuk print). `printRollLabel`/`printAllRolls` menerima `codeType` dan mencetak kode terpilih (grid 3 kolom untuk QR, 2 kolom untuk barcode). Untuk akomodasi scanner yang hanya bisa barcode.
+- Verifikasi: catalog=99, semua endpoint 200, alur scan end-to-end dengan prefix gramasi numerik (production create → progress → scan-in → sales partial-kg) PASS via curl; UI gramasi Select + barcode toggle dikonfirmasi via screenshot, 0 console error.
+
+
 ## Iteration 15 (2026-07) — Backend modular refactor + Real-time SSE (replaces 4s polling)
 
 - **Backend split**: monolithic `server.py` (~1340 LOC) → thin entrypoint (~107 LOC, includes routers + startup/shutdown/CORS) plus:

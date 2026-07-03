@@ -1,7 +1,6 @@
 // Item code helpers — mirror of backend catalog so the UI can resolve without network calls.
 export const FABRIC_CODES = {
-  Cotton: "COT", Polyester: "POL", Rayon: "RAY",
-  Linen: "LIN", Silk: "SLK", Denim: "DEN", Wool: "WOL",
+  "280": "280", "230": "230", "200": "200",
 };
 export const COLOR_CODES = {
   "HITAM 516": "HTM5", "MOCA 38": "MOC38", "MAROON": "MRN", "NEVY": "NEV",

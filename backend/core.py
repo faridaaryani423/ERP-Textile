@@ -31,8 +31,7 @@ RoleType = Literal["owner", "production", "warehouse", "purchasing", "sales", "a
 # Item Code Catalog
 # =====================================================================
 FABRIC_CODES = {
-    "Cotton":    "COT", "Polyester": "POL", "Rayon":  "RAY",
-    "Linen":     "LIN", "Silk":      "SLK", "Denim":  "DEN", "Wool": "WOL",
+    "280": "280", "230": "230", "200": "200",
 }
 COLOR_CODES = {
     "HITAM 516": "HTM5", "MOCA 38": "MOC38", "MAROON": "MRN", "NEVY": "NEV",
