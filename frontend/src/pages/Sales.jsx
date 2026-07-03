@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { fmtIDR, paymentMeta, DeadlineBadge, StatusPill } from "../lib/payment.jsx";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
-import { printSuratJalan, ShipmentStatusPill } from "./Warehouse";
+import { printSuratJalan, ShipmentStatusPill } from "../components/rollLabels";
 
 function defaultDeadline(d = 14) {
   const x = new Date(); x.setDate(x.getDate() + d);

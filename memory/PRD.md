@@ -1,6 +1,14 @@
 # TEXTILA ERP — Textile Manufacturing & Retail (Mockup → MVP)
 
 
+## Iteration 18 (2026-07) — UI polish (barcode cards) + frontend refactor (extract rollLabels)
+
+- **Perbaikan tampilan barcode**: kartu roll di `RollDetailDialog` diubah dari layout horizontal (barcode meluber & teks bertumpuk) menjadi **vertikal rapi** — barcode/QR di atas menyesuaikan lebar kartu (`[&_svg]:w-full`), kode roll + berat + tanggal di bawah, tombol print di pojok kanan atas.
+- **Refactor frontend**: fungsi & komponen label/print diekstrak dari `pages/Warehouse.jsx` (701 baris) ke modul baru `components/rollLabels.jsx` (~280 baris): `ROLL_CODE_PATTERN`, `ShipmentStatusPill`, `printRollLabel`, `printAllRolls`, `printSuratJalan`, `RollDetailDialog`. `Warehouse.jsx` turun jadi ~460 baris. `Production.jsx` & `Sales.jsx` kini import dari `components/rollLabels` (bukan lagi re-export dari Warehouse). Import yang tidak terpakai dibersihkan. Perilaku tidak berubah.
+- Catatan: refactor backend (core/models/routers) sudah selesai di iterasi 15.
+- Verifikasi: webpack compiled successfully; screenshot Warehouse (barcode rapi) & Production (RollDetailDialog dari modul baru, switch QR/Barcode) berfungsi; 0 console error.
+
+
 ## Iteration 17 (2026-07) — Item code now includes yarn type (gramasi-benang-warna-timestamp-urutan)
 
 - **Format kode barang baru**: `GRAMASI-YARN-COLOR` (mis. `280-SUN-HTM5`). Roll code = `GRAMASI-YARN-COLOR-YYYYMMDDHHMM-NN` (mis. `200-JAW-KNG-202607031213-01`).

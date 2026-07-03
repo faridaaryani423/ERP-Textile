@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import { Factory, CheckCircle2, Loader2, PackageCheck, Clock, QrCode, TrendingUp, History, Plus } from "lucide-react";
 import { FABRICS, COLORS, makeItemCode } from "../lib/itemCode";
 import { api } from "../lib/api";
-import { RollDetailDialog } from "./Warehouse";
+import { RollDetailDialog } from "../components/rollLabels";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
 const YARN_TYPES = ["Sunson", "DMC", "SuperBTX", "Unico", "Jawa"];
