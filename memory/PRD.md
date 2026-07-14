@@ -1,6 +1,14 @@
 # TEXTILA ERP — Textile Manufacturing & Retail (Mockup → MVP)
 
 
+## Iteration 21 (2026-06) — Celupan multi job-type, Warehouse outbound scan-based, Vendor Database
+
+- **(1) Jenis Pekerjaan = checkbox multi-select**: Form Produksi Celupan kini bisa memilih Celupan, Garukan, atau **keduanya**. Frontend kirim `job_type` gabungan (`"Celupan + Garukan"`). Backend `create_celupan` mem-parse token (split `+`/`,`), validasi subset {Celupan,Garukan}, dedupe.
+- **(2) Outbound Warehouse scan-based (hapus "Kirim Semua")**: Outbound Kain→Vendor & Celupan→Customer kini pakai dialog **Scan & Kirim** (`OutboundScanDialog`). Operator scan tiap kode roll (partial diperbolehkan); roll di luar kiriman ditolak ("bukan bagian kiriman ini"); "Buat Surat Jalan" → `POST /shipments {roll_codes}` (subset) → SJ otomatis dengan **kg per roll**, lalu auto-print. Sisa roll berkurang; batch SJ berikutnya menyusul.
+- **(3) Vendor Database (Purchasing)**: menu baru `nav-vendors`. Form tambah vendor (nama/alamat/kontak PIC → `POST /vendors`). Tabel vendor + expand: alamat & PIC, **riwayat pekerjaan celupan** (dye jobs, total/dibayar/outstanding, status Lunas), **record surat jalan** kirim kain (SJ no, roll, kg). Backend `GET /vendors` agregasi dye_jobs + shipments(shipment_type=celupan) + koleksi `vendors`. Vendor auto-upsert saat celupan dibuat (pindah dari koleksi `customers` → `vendors`). Seed: vendors + alamat/PIC + surat-jalan kain riil.
+- **Status uji**: testing_agent **100% PASS** (iteration_17, backend 5/5 + frontend 5/5). Testing agent memperbaiki 1 bug seed yang saya perkenalkan (shadowing var `g` → `gl`) yang membuat `GET /productions` 500.
+
+
 ## Iteration 20 (2026-06) — Indikator "Roll Dikunci Oleh" di Stok Gudang
 
 - **P1 selesai**: Di dialog detail roll (`RollDetailDialog`, dipakai Stok Gudang Kain/Celupan), setiap roll ber-status `reserved` kini menampilkan badge **"Terkunci oleh"** — proses yang mengunci (Celupan `item_code` / Sales Order `order_number`) + tujuan (→ Vendor / → Customer). Kartu roll terkunci diberi border warna warning.
