@@ -14,7 +14,8 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
         return {"seeded": False, "message": "Data already present"}
     if force:
         for coll in ("productions", "stock", "rolls", "sales_orders", "prices", "customers",
-                     "transactions", "factory_events", "purchase_orders", "shipments", "dye_jobs", "vendors"):
+                     "transactions", "factory_events", "purchase_orders", "shipments", "dye_jobs",
+                     "vendors", "payments"):
             await db[coll].delete_many({})
 
     base = datetime.now(timezone.utc) - timedelta(hours=6)
@@ -179,6 +180,11 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
         if paid > 0:
             await db.transactions.insert_one({"id": make_id(), "ref": f"SO-{1001 + cnt}",
                 "description": f"Pembayaran dari {customer}", "type": "revenue", "amount": paid, "created_at": t})
+            pcount = await db.payments.count_documents({})
+            await db.payments.insert_one({"id": make_id(), "receipt_number": f"RCP-{5001 + pcount}",
+                "order_id": oid, "order_number": f"SO-{1001 + cnt}", "customer": customer,
+                "amount": paid, "cumulative_paid": paid, "total": total,
+                "outstanding": round(total - paid, 2), "status": derive_status(paid, total), "created_at": t})
 
     await make_sale("PT Bumi Tekstil", code1, 6, 65000.0, 7, 1.0, 0)
     await make_sale("CV Sandang Jaya", code2, 4, 68000.0, 5, 0.0, 1)

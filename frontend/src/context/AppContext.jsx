@@ -147,7 +147,7 @@ export function AppProvider({ children }) {
   const scanInRoll = async (roll_code, expected_type) => { const r = await api.scanInRoll(roll_code, expected_type); await refetchAll(); return r; };
   const updatePrice = async (code, price) => { const r = await api.upsertPrice(code, price); await refetchAll(); return r; };
   const createSalesOrder = async (p) => { const r = await api.createSalesOrder(p); await refetchAll(); return r; };
-  const updateSalesPayment = async (id, amt) => { await api.updateSalesPayment(id, amt); await refetchAll(); };
+  const updateSalesPayment = async (id, amt) => { const r = await api.updateSalesPayment(id, amt); await refetchAll(); return r; };
   const createShipment = async (p) => { const r = await api.createShipment(p); await refetchAll(); return r; };
   const createPurchaseOrder = async (p) => { const r = await api.createPurchaseOrder(p); await refetchAll(); return r; };
   const createVendor = async (p) => { const r = await api.createVendor(p); await refetchAll(); return r; };

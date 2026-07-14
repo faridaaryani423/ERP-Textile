@@ -10,11 +10,12 @@ import {
 import { toast } from "sonner";
 import {
   ShoppingCart, Loader2, Wallet, CalendarClock, CreditCard, X, Truck, FileDown,
-  ChevronDown, ChevronRight, ScanLine, PackageCheck, Save, Clock, Tag, Contact,
+  ChevronDown, ChevronRight, ScanLine, PackageCheck, Save, Clock, Tag, Contact, FileText, Receipt,
 } from "lucide-react";
 import { fmtIDR, paymentMeta, DeadlineBadge, StatusPill } from "../lib/payment.jsx";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 import { printSuratJalan, ShipmentStatusPill } from "../components/rollLabels";
+import { printInvoice, printPaymentReceipt } from "../lib/salesDocs";
 
 function defaultDeadline(d = 14) {
   const x = new Date(); x.setDate(x.getDate() + d);
@@ -110,8 +111,12 @@ export default function Sales({ activeSection }) {
     if (amt < (payOrder.amount_paid || 0)) return toast.error("Tidak bisa mengurangi pembayaran");
     setPaySubmitting(true);
     try {
-      await updateSalesPayment(payOrder.id, amt);
+      const res = await updateSalesPayment(payOrder.id, amt);
       toast.success(`Pembayaran diperbarui untuk ${payOrder.order_number}`);
+      if (res?.receipt) {
+        printPaymentReceipt(res.receipt);
+        toast.info(`Resi ${res.receipt.receipt_number} dicetak`);
+      }
       setPayOpen(false);
     } catch (err) { toast.error(err?.response?.data?.detail || "Gagal"); }
     finally { setPaySubmitting(false); }
@@ -337,14 +342,20 @@ function SalesOrderList({ orders, onPay }) {
                   <Td><StatusPill status={o.status} /></Td>
                   <Td><ShipmentStatusPill status={o.shipment_status} /></Td>
                   <Td className="text-right">
-                    {meta.fullyPaid ? (
-                      <span className="text-[10px] font-mono text-muted-foreground tracking-[0.18em] uppercase">Cleared</span>
-                    ) : (
-                      <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); onPay(o); }}
-                        className="rounded-none border-border h-8" data-testid={`btn-update-payment-${o.order_number}`}>
-                        <Wallet className="w-3.5 h-3.5 mr-1.5" /> Update Payment
+                    <div className="flex items-center justify-end gap-2 flex-wrap">
+                      <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); printInvoice(o); }}
+                        className="rounded-none border-border h-8" data-testid={`btn-invoice-${o.order_number}`}>
+                        <FileText className="w-3.5 h-3.5 mr-1.5" /> Invoice
                       </Button>
-                    )}
+                      {meta.fullyPaid ? (
+                        <span className="text-[10px] font-mono text-muted-foreground tracking-[0.18em] uppercase">Cleared</span>
+                      ) : (
+                        <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); onPay(o); }}
+                          className="rounded-none border-border h-8" data-testid={`btn-update-payment-${o.order_number}`}>
+                          <Wallet className="w-3.5 h-3.5 mr-1.5" /> Update Payment
+                        </Button>
+                      )}
+                    </div>
                   </Td>
                 </tr>
                 {isOpen && (
@@ -375,6 +386,20 @@ function SalesOrderList({ orders, onPay }) {
                           ))}
                         </tbody>
                       </table>
+                      <div className="font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground mt-4 mb-2">Kwitansi Pembayaran · Payment Receipts</div>
+                      {(o.payments || []).length === 0 ? (
+                        <div className="text-xs text-muted-foreground">Belum ada pembayaran tercatat.</div>
+                      ) : (
+                        <div className="flex flex-wrap gap-2" data-testid={`order-receipts-${o.order_number}`}>
+                          {(o.payments || []).map((p) => (
+                            <Button key={p.receipt_number} size="sm" variant="outline"
+                              onClick={(e) => { e.stopPropagation(); printPaymentReceipt(p); }}
+                              className="rounded-none border-border h-7" data-testid={`btn-receipt-${p.receipt_number}`}>
+                              <Receipt className="w-3 h-3 mr-1" /> {p.receipt_number} · {fmtIDR(p.amount)}
+                            </Button>
+                          ))}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 )}

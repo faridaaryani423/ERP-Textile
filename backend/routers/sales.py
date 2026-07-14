@@ -11,14 +11,24 @@ router = APIRouter()
 @router.get("/sales-orders")
 async def list_sales_orders(_u: dict = Depends(get_current_user)):
     docs = await db.sales_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
-    return [normalize_sales_order(d) for d in docs]
+    orders = [normalize_sales_order(d) for d in docs]
+    ids = [o["id"] for o in orders]
+    pays = await db.payments.find({"order_id": {"$in": ids}}, {"_id": 0}).sort("created_at", 1).to_list(5000)
+    by_order = {}
+    for p in pays:
+        by_order.setdefault(p["order_id"], []).append(p)
+    for o in orders:
+        o["payments"] = by_order.get(o["id"], [])
+    return orders
 
 
 @router.get("/sales-orders/{order_id}")
 async def get_sales_order(order_id: str, _u: dict = Depends(get_current_user)):
     doc = await db.sales_orders.find_one({"id": order_id}, {"_id": 0})
     if not doc: raise HTTPException(404, "Sales order not found")
-    return normalize_sales_order(doc)
+    order = normalize_sales_order(doc)
+    order["payments"] = await db.payments.find({"order_id": order_id}, {"_id": 0}).sort("created_at", 1).to_list(2000)
+    return order
 
 
 @router.post("/sales-orders")
@@ -97,16 +107,27 @@ async def update_sales_payment(order_id: str, payload: PaymentUpdate, _u: dict =
     status = derive_status(amount_paid, order["total"])
     await db.sales_orders.update_one({"id": order_id},
         {"$set": {"amount_paid": amount_paid, "status": status}})
+    receipt = None
     if delta > 0:
         await db.transactions.insert_one({
             "id": make_id(), "ref": order["order_number"],
             "description": f"Payment received from {order['customer']}",
             "type": "revenue", "amount": delta, "created_at": now_iso(),
         })
+        count = await db.payments.count_documents({})
+        receipt = {
+            "id": make_id(), "receipt_number": f"RCP-{5000 + count + 1}",
+            "order_id": order_id, "order_number": order["order_number"],
+            "customer": order["customer"], "amount": delta, "cumulative_paid": amount_paid,
+            "total": float(order["total"]), "outstanding": round(float(order["total"]) - amount_paid, 2),
+            "status": status, "created_at": now_iso(),
+        }
+        await db.payments.insert_one(receipt.copy())
         await add_event("sales_payment_received",
-            f"Payment received {order['order_number']} — Rp {delta:,.0f}",
-            {"order_id": order_id, "amount": delta})
+            f"Payment received {order['order_number']} — Rp {delta:,.0f} (resi {receipt['receipt_number']})",
+            {"order_id": order_id, "amount": delta, "receipt_number": receipt["receipt_number"]})
     order["amount_paid"] = amount_paid; order["status"] = status
+    order["receipt"] = receipt
     return order
 
 
