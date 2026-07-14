@@ -1,6 +1,14 @@
 # TEXTILA ERP — Textile Manufacturing & Retail (Mockup → MVP)
 
 
+## Iteration 22 (2026-06) — Sales: cetak Invoice customer + Kwitansi (resi) pembayaran
+
+- **Cetak Invoice**: tombol "Invoice" di tiap baris Sales Order (`btn-invoice-<order>`) membuka dokumen invoice cetak (header perusahaan, **nomor otomatis** `INV-<seq>` dari order number, bill-to customer, tabel roll/kg/harga/subtotal, total, sudah dibayar, sisa tagihan, due date). Helper `frontend/src/lib/salesDocs.js` → `printInvoice(order)`.
+- **Kwitansi / Resi pembayaran**: setiap update payment kini menghasilkan resi dengan **nomor otomatis** `RCP-<n>` (persisten di koleksi `payments`). Backend `PATCH /sales-orders/{id}/payment` mengembalikan `receipt` + menyimpan doc. Frontend auto-print kwitansi setelah save (`printPaymentReceipt`), menampilkan jumlah diterima, kumulatif, sisa, cap LUNAS bila lunas. Resi lama bisa **dicetak ulang** dari baris order yang diperluas (`order-receipts-<order>` → `btn-receipt-<RCP>`).
+- Backend: `list/get sales-orders` melampirkan `o.payments[]`; seed membuat resi `RCP-5001` untuk order yang sudah lunas; koleksi `payments` masuk daftar reset seed.
+- **Status uji**: testing_agent frontend **100% PASS** (iteration_18) — invoice popup INV-1001, auto-print kwitansi RCP-xxxx + toast, reprint dari riwayat, tanpa mengganggu expand row.
+
+
 ## Iteration 21 (2026-06) — Celupan multi job-type, Warehouse outbound scan-based, Vendor Database
 
 - **(1) Jenis Pekerjaan = checkbox multi-select**: Form Produksi Celupan kini bisa memilih Celupan, Garukan, atau **keduanya**. Frontend kirim `job_type` gabungan (`"Celupan + Garukan"`). Backend `create_celupan` mem-parse token (split `+`/`,`), validasi subset {Celupan,Garukan}, dedupe.
