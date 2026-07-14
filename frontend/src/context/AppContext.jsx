@@ -57,6 +57,7 @@ export function AppProvider({ children }) {
   const [dyeJobs, setDyeJobs] = useState([]);
   const [prices, setPrices] = useState([]);
   const [customers, setCustomers] = useState([]);
+  const [vendors, setVendors] = useState([]);
   const [salesOrders, setSalesOrders] = useState([]);
   const [shipments, setShipments] = useState([]);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
@@ -82,21 +83,21 @@ export function AppProvider({ children }) {
   const refetchAll = useCallback(async () => {
     if (!isAuthenticated) return;
     try {
-      const [p, cp, s, cs, ib, cib, ko, co, dj, so, sh, po, tx, ev, k, rc, pb, pr, cu] = await Promise.all([
+      const [p, cp, s, cs, ib, cib, ko, co, dj, so, sh, po, tx, ev, k, rc, pb, pr, cu, vn] = await Promise.all([
         api.listProductions("kain"), api.listProductions("celupan"),
         api.listStock("kain"), api.listStock("celupan"),
         api.listInbound("kain"), api.listInbound("celupan"),
         api.listOutbound("kain"), api.listOutbound("celupan"), api.listDyeJobs(),
         api.listSalesOrders(), api.listShipments(), api.listPurchaseOrders(), api.listTransactions(),
         api.listEvents(30), api.getKpi(), api.getReceivables(), api.getPayables(),
-        api.listPrices(), api.listCustomers(),
+        api.listPrices(), api.listCustomers(), api.listVendors(),
       ]);
       setProductions(p); setCelupanProductions(cp);
       setStock(s); setCelupanStock(cs); setInbound(ib); setCelupanInbound(cib);
       setKainOutbound(ko); setCelupanOutbound(co); setDyeJobs(dj);
       setSalesOrders(so); setShipments(sh); setPurchaseOrders(po);
       setTransactions(tx); setEvents(ev); setKpi(k);
-      setReceivables(rc); setPayables(pb); setPrices(pr); setCustomers(cu);
+      setReceivables(rc); setPayables(pb); setPrices(pr); setCustomers(cu); setVendors(vn);
     } catch (e) {
       console.error("refetchAll failed", e);
     }
@@ -149,6 +150,7 @@ export function AppProvider({ children }) {
   const updateSalesPayment = async (id, amt) => { await api.updateSalesPayment(id, amt); await refetchAll(); };
   const createShipment = async (p) => { const r = await api.createShipment(p); await refetchAll(); return r; };
   const createPurchaseOrder = async (p) => { const r = await api.createPurchaseOrder(p); await refetchAll(); return r; };
+  const createVendor = async (p) => { const r = await api.createVendor(p); await refetchAll(); return r; };
   const updatePurchasePayment = async (id, amt) => { await api.updatePurchasePayment(id, amt); await refetchAll(); };
   const setDyePrice = async (id, price) => { const r = await api.setDyePrice(id, price); await refetchAll(); return r; };
   const payDyeJob = async (id, amt) => { const r = await api.payDyeJob(id, amt); await refetchAll(); return r; };
@@ -164,6 +166,7 @@ export function AppProvider({ children }) {
     createProduction, createCelupan, updateProductionProgress, scanInRoll, updatePrice,
     createSalesOrder, updateSalesPayment, createShipment, getRoll: api.getRoll,
     createPurchaseOrder, updatePurchasePayment, setDyePrice, payDyeJob,
+    vendors, createVendor,
   };
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

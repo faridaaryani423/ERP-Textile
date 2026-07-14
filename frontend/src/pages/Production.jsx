@@ -11,7 +11,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "../components/ui/dialog";
 import { toast } from "sonner";
-import { Factory, CheckCircle2, Loader2, PackageCheck, Clock, QrCode, TrendingUp, History, Plus, Beaker } from "lucide-react";
+import { Factory, CheckCircle2, Loader2, PackageCheck, Clock, QrCode, TrendingUp, History, Plus, Beaker, Check } from "lucide-react";
 import { COLORS, GRAMMAGE_YARNS, YARN_NO_MESIN, MESIN_OPTIONS, makeKainCode, makeItemCode } from "../lib/itemCode";
 import { api } from "../lib/api";
 import { RollDetailDialog } from "../components/rollLabels";
@@ -21,7 +21,7 @@ const GRAMMAGE_OPTIONS = ["240", "280", "RIB"];
 const JOB_TYPES = ["Celupan", "Garukan"];
 
 export default function Production({ activeSection }) {
-  const { productions, celupanProductions, purchaseOrders, dyeJobs,
+  const { productions, celupanProductions, purchaseOrders, dyeJobs, vendors: vendorDir,
           createProduction, createCelupan, updateProductionProgress } = useApp();
   const isCelupan = activeSection.includes("celupan");
   const dr = useDateRange(7);
@@ -31,10 +31,11 @@ export default function Production({ activeSection }) {
 
   const vendors = useMemo(() => {
     const set = new Set();
+    (vendorDir || []).forEach((v) => v.name && set.add(v.name));
     (purchaseOrders || []).forEach((p) => p.supplier && set.add(p.supplier));
     (dyeJobs || []).forEach((j) => j.vendor && set.add(j.vendor));
     return [...set];
-  }, [purchaseOrders, dyeJobs]);
+  }, [vendorDir, purchaseOrders, dyeJobs]);
 
   const [progressItem, setProgressItem] = useState(null);
   const [progressOpen, setProgressOpen] = useState(false);
@@ -244,19 +245,23 @@ function KainForm({ createProduction }) {
 
 function CelupanForm({ createCelupan, vendors }) {
   const [form, setForm] = useState({ fabric_type: "240", operator: "DMC", color: "HITAM 516",
-    quantity_rolls: "", job_type: "Celupan", vendor: "" });
+    quantity_rolls: "", vendor: "" });
+  const [jobTypes, setJobTypes] = useState(["Celupan"]);
   const [busy, setBusy] = useState(false);
   const yarns = useYarnMesin(form.fabric_type);
   useEffect(() => { if (!yarns.includes(form.operator)) setForm((f) => ({ ...f, operator: yarns[0] })); }, [form.fabric_type]); // eslint-disable-line
   const previewCode = makeItemCode(form.fabric_type, form.operator, form.color);
+  const toggleJob = (jt) => setJobTypes((s) => s.includes(jt) ? s.filter((x) => x !== jt) : [...s, jt]);
   const submit = async (e) => {
     e.preventDefault();
     const q = parseInt(form.quantity_rolls, 10);
     if (!q || q <= 0) { toast.error("Jumlah roll harus > 0"); return; }
+    if (jobTypes.length === 0) { toast.error("Pilih minimal satu jenis pekerjaan"); return; }
     if (!form.vendor.trim()) { toast.error("Pilih / isi vendor"); return; }
     setBusy(true);
     try {
-      await createCelupan({ ...form, quantity_rolls: q });
+      const job_type = JOB_TYPES.filter((jt) => jobTypes.includes(jt)).join(" + ");
+      await createCelupan({ ...form, job_type, quantity_rolls: q });
       toast.success(`Produksi celupan dibuat [${previewCode}] · stok kain dikunci`);
       setForm((f) => ({ ...f, quantity_rolls: "" }));
     } catch (err) { toast.error(err?.response?.data?.detail || "Gagal membuat produksi celupan"); }
@@ -291,13 +296,22 @@ function CelupanForm({ createCelupan, vendors }) {
             onChange={(e) => setForm({ ...form, quantity_rolls: e.target.value })}
             className="rounded-none border-border font-mono" data-testid="cel-input-quantity" required />
         </Field>
-        <Field label="Jenis Pekerjaan" sub="Celupan / Garukan">
+        <Field label="Jenis Pekerjaan" sub="Celupan / Garukan · pilih satu atau keduanya">
           <div className="flex gap-2" data-testid="cel-jobtype">
-            {JOB_TYPES.map((jt) => (
-              <button type="button" key={jt} onClick={() => setForm({ ...form, job_type: jt })}
-                className={`flex-1 h-10 border rounded-none font-mono text-xs uppercase tracking-wider ${form.job_type === jt ? "bg-secondary text-secondary-foreground border-secondary" : "border-border"}`}
-                data-testid={`cel-jobtype-${jt}`}>{jt}</button>
-            ))}
+            {JOB_TYPES.map((jt) => {
+              const on = jobTypes.includes(jt);
+              return (
+                <button type="button" key={jt} onClick={() => toggleJob(jt)}
+                  aria-pressed={on}
+                  className={`flex-1 h-10 border rounded-none font-mono text-xs uppercase tracking-wider flex items-center justify-center gap-2 ${on ? "bg-secondary text-secondary-foreground border-secondary" : "border-border"}`}
+                  data-testid={`cel-jobtype-${jt}`}>
+                  <span className={`w-3.5 h-3.5 border flex items-center justify-center ${on ? "bg-white/90 border-white" : "border-current"}`}>
+                    {on && <Check className="w-3 h-3 text-secondary" strokeWidth={3} />}
+                  </span>
+                  {jt}
+                </button>
+              );
+            })}
           </div>
         </Field>
         <Field label="Vendor" sub="dari daftar vendor purchasing">

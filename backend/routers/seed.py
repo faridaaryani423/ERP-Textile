@@ -14,7 +14,7 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
         return {"seeded": False, "message": "Data already present"}
     if force:
         for coll in ("productions", "stock", "rolls", "sales_orders", "prices", "customers",
-                     "transactions", "factory_events", "purchase_orders", "shipments", "dye_jobs"):
+                     "transactions", "factory_events", "purchase_orders", "shipments", "dye_jobs", "vendors"):
             await db[coll].delete_many({})
 
     base = datetime.now(timezone.utc) - timedelta(hours=6)
@@ -80,10 +80,26 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
         prefix = make_kain_code(g, y)
         avail = await db.rolls.find({"type": "kain", "status": "in_stock",
                                      "item_code": {"$regex": f"^{prefix}"}}, {"_id": 0}).sort("received_at", 1).to_list(500)
-        chosen = [r["roll_code"] for r in avail[:n]]
-        # send kain to vendor (shipped) — represents physical handoff
+        chosen_docs = avail[:n]
+        chosen = [r["roll_code"] for r in chosen_docs]
+        # send kain to vendor (shipped) via a surat-jalan record — physical handoff
         await db.rolls.update_many({"roll_code": {"$in": chosen}},
             {"$set": {"status": "shipped", "shipped_at": t.isoformat()}})
+        if chosen_docs:
+            _lines = {}
+            for r in chosen_docs:
+                gl = _lines.setdefault(r["item_code"], {"item_code": r["item_code"], "fabric_type": r["fabric_type"],
+                    "color": r.get("color"), "operator": r.get("operator"), "mesin": r.get("mesin"),
+                    "quantity_rolls": 0, "total_kg": 0.0, "rolls": []})
+                gl["quantity_rolls"] += 1
+                gl["total_kg"] = round(gl["total_kg"] + float(r.get("weight_kg", 0)), 2)
+                gl["rolls"].append({"roll_code": r["roll_code"], "weight_kg": round(float(r.get("weight_kg", 0)), 2)})
+            _line_list = list(_lines.values())
+            _ship_kg = round(sum(l["total_kg"] for l in _line_list), 2)
+            await db.shipments.insert_one({"id": make_id(), "shipment_type": "celupan", "target_id": oid,
+                "ref": item_code, "surat_jalan_no": f"SJ-{item_code}-01", "destination_label": "Vendor",
+                "destination": vendor, "customer": vendor, "order_number": item_code, "batch_number": 1,
+                "items": _line_list, "total_kg": _ship_kg, "created_at": t.isoformat()})
         await db.productions.insert_one({
             "id": oid, "production_type": "celupan", "item_code": item_code, "fabric_type": g,
             "operator": y, "color": color, "job_type": job_type, "vendor": vendor,
@@ -111,12 +127,23 @@ async def seed(force: bool = False, _o: dict = Depends(require_owner)):
                 "amount": paid, "created_at": t.isoformat()})
         await db.customers.update_one({"name": vendor}, {"$setOnInsert": {"id": make_id(),
             "name": vendor, "created_at": t.isoformat()}, "$set": {"last_order_at": t.isoformat()}}, upsert=True)
+        await db.vendors.update_one({"name": vendor}, {"$setOnInsert": {"id": make_id(),
+            "name": vendor, "address": "", "contact_pic": "", "created_at": t.isoformat()},
+            "$set": {"last_order_at": t.isoformat()}}, upsert=True)
         return oid, item_code
 
     cid1, code1 = await make_celupan("240", "DMC", "HITAM 516", "Celupan", "PT Warna Jaya", 15, "in_stock", 8000.0, 0.5, 0)
     cid2, code2 = await make_celupan("240", "SUNSON", "NEVY", "Garukan", "CV Tekstil Warna", 12, "in_stock", 6500.0, 0.0, 1)
     # active celupan (dyed rolls not yet returned to warehouse -> produced)
     cid3, code3 = await make_celupan("280", "Pull PE", "MAROON", "Celupan", "PT Warna Jaya", 10, "produced", 0.0, 0.0, 2)
+
+    # ---- Vendor directory details (address + contact PIC) ----
+    for vname, addr, pic in [
+        ("PT Warna Jaya", "Jl. Industri Raya No. 12, Bandung", "Bpk. Hendra · 0812-3456-7890"),
+        ("CV Tekstil Warna", "Jl. Cibaduyut No. 45, Bandung", "Ibu Ratna · 0813-9876-5432"),
+    ]:
+        await db.vendors.update_one({"name": vname},
+            {"$set": {"address": addr, "contact_pic": pic}}, upsert=False)
 
     # ---- Prices for celupan items ----
     for g, y, c, p in [("240", "DMC", "HITAM 516", 65000.0), ("240", "SUNSON", "NEVY", 68000.0)]:

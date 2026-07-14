@@ -81,8 +81,10 @@ async def create_celupan(payload: CelupanCreate, _u: dict = Depends(require_role
     """Produksi Celupan — locks matching kain stock rolls (by gramasi+yarn) and
     registers a dyeing work order under the chosen vendor in Purchasing."""
     _validate_yarn_mesin(payload.fabric_type, payload.operator, None)
-    if payload.job_type not in ("Celupan", "Garukan"):
-        raise HTTPException(400, "Jenis pekerjaan harus Celupan atau Garukan")
+    tokens = [t.strip() for t in (payload.job_type or "").replace("+", ",").split(",") if t.strip()]
+    if not tokens or any(t not in ("Celupan", "Garukan") for t in tokens):
+        raise HTTPException(400, "Jenis pekerjaan harus Celupan dan/atau Garukan")
+    job_type = " + ".join(dict.fromkeys(tokens))  # dedupe, keep order
     kain_code_prefix = make_kain_code(payload.fabric_type, payload.operator)  # GRAM-YARN
     n = int(payload.quantity_rolls)
     # Match available in-stock kain rolls by gramasi+yarn (item_code starts with GRAM-YARN)
@@ -113,7 +115,7 @@ async def create_celupan(payload: CelupanCreate, _u: dict = Depends(require_role
     celupan = {
         "id": oid, "production_type": "celupan", "item_code": item_code,
         "fabric_type": payload.fabric_type, "operator": payload.operator, "color": payload.color,
-        "job_type": payload.job_type, "vendor": payload.vendor.strip(),
+        "job_type": job_type, "vendor": payload.vendor.strip(),
         "source_kain_code": kain_code_prefix, "source_roll_codes": reserved_codes,
         "quantity_rolls": n, "completed_rolls": 0, "status": "active",
         "created_at": ts, "completed_at": None, "updates": [],
@@ -124,15 +126,18 @@ async def create_celupan(payload: CelupanCreate, _u: dict = Depends(require_role
     job_no = f"DJ-{3000 + count + 1}"
     await db.dye_jobs.insert_one({
         "id": make_id(), "job_number": job_no, "celupan_id": oid, "vendor": payload.vendor.strip(),
-        "job_type": payload.job_type, "item_code": item_code, "color": payload.color,
+        "job_type": job_type, "item_code": item_code, "color": payload.color,
         "fabric_type": payload.fabric_type, "operator": payload.operator,
         "quantity_rolls": n, "total_kg": 0.0, "price_per_kg": 0.0, "total": 0.0,
         "amount_paid": 0.0, "status": "pending", "created_at": ts, "payment_due_date": None,
     })
-    await db.customers.update_one({"name": payload.vendor.strip()}, {"$set": {"last_order_at": ts}}, upsert=False)
+    await db.vendors.update_one({"name": payload.vendor.strip()},
+        {"$setOnInsert": {"id": make_id(), "name": payload.vendor.strip(),
+                          "address": "", "contact_pic": "", "created_at": ts},
+         "$set": {"last_order_at": ts}}, upsert=True)
     await add_event("celupan_started",
         f"Produksi Celupan: {n} roll {payload.color} {payload.operator} {payload.fabric_type}gsm "
-        f"→ {payload.job_type} @ {payload.vendor} [{item_code}] · {n} roll kain dikunci",
+        f"→ {job_type} @ {payload.vendor} [{item_code}] · {n} roll kain dikunci",
         {"celupan_id": oid, "item_code": item_code, "vendor": payload.vendor})
     return clean(celupan)
 

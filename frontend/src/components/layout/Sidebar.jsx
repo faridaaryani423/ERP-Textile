@@ -36,6 +36,7 @@ const NAV = {
   purchasing: [
     { key: "create-po", en: "Create Purchase Order", id: "Buat Pesanan Pembelian", icon: ShoppingBag },
     { key: "po-list", en: "Purchase Orders", id: "Daftar PO", icon: Truck },
+    { key: "vendors", en: "Vendor Database", id: "Database Vendor", icon: Contact },
     { key: "dye-jobs", en: "Dyeing Work Orders", id: "Pekerjaan Celupan", id2: "Celupan", icon: Package },
     { key: "po-payables", en: "Pending to Suppliers", id: "Hutang ke Pemasok", icon: HandCoins },
   ],

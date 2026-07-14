@@ -11,7 +11,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "../components/ui/dialog";
 import { toast } from "sonner";
-import { ShoppingBag, Loader2, Wallet, HandCoins, CalendarClock, AlertCircle, Truck } from "lucide-react";
+import { ShoppingBag, Loader2, Wallet, HandCoins, CalendarClock, AlertCircle, Truck, Contact, ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { fmtIDR, paymentMeta, DeadlineBadge, StatusPill } from "../lib/payment.jsx";
 import { useDateRange, DateRangeFilter } from "../components/DateRangeFilter";
 
@@ -83,6 +83,10 @@ export default function Purchasing({ activeSection }) {
 
   if (activeSection === "dye-jobs") {
     return <DyeJobsSection />;
+  }
+
+  if (activeSection === "vendors") {
+    return <VendorsSection />;
   }
 
   if (activeSection === "po-payables") {
@@ -461,6 +465,165 @@ function DyeJobsSection() {
                   </Td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function VendorsSection() {
+  const { vendors, createVendor } = useApp();
+  const [form, setForm] = useState({ name: "", address: "", contact_pic: "" });
+  const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState({});
+  const toggle = (n) => setExpanded((e) => ({ ...e, [n]: !e[n] }));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!form.name.trim()) return toast.error("Nama vendor wajib diisi");
+    setBusy(true);
+    try {
+      await createVendor(form);
+      toast.success(`Vendor ${form.name} disimpan`);
+      setForm({ name: "", address: "", contact_pic: "" });
+    } catch (err) { toast.error(err?.response?.data?.detail || "Gagal menyimpan vendor"); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div data-testid="vendors-page">
+      <PageHeader title="VENDOR DATABASE" sub="Database Vendor · Riwayat Pekerjaan & Surat Jalan" />
+
+      <Card className="rounded-none border-border mb-8" data-testid="vendor-form-card">
+        <div className="px-6 py-4 border-b border-border flex items-center gap-3">
+          <Contact className="w-4 h-4 text-primary" />
+          <div>
+            <div className="font-display font-bold tracking-tight">Tambah / Perbarui Vendor</div>
+            <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">Nama · Alamat · Kontak PIC</div>
+          </div>
+        </div>
+        <form onSubmit={submit} className="p-6 grid grid-cols-1 md:grid-cols-3 gap-4" data-testid="vendor-form">
+          <Field label="Nama Vendor" sub="Vendor Name">
+            <Input placeholder="mis. PT Warna Jaya" value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              className="rounded-none border-border" data-testid="input-vendor-name" />
+          </Field>
+          <Field label="Alamat" sub="Address">
+            <Input placeholder="mis. Jl. Industri No. 12, Bandung" value={form.address}
+              onChange={(e) => setForm({ ...form, address: e.target.value })}
+              className="rounded-none border-border" data-testid="input-vendor-address" />
+          </Field>
+          <Field label="Kontak PIC" sub="Contact Person">
+            <Input placeholder="mis. Bpk. Hendra · 0812-xxxx" value={form.contact_pic}
+              onChange={(e) => setForm({ ...form, contact_pic: e.target.value })}
+              className="rounded-none border-border" data-testid="input-vendor-contact" />
+          </Field>
+          <div className="md:col-span-3 flex justify-end">
+            <Button type="submit" disabled={busy}
+              className="rounded-none bg-primary hover:bg-primary/90 text-primary-foreground px-8 h-11 font-semibold" data-testid="btn-save-vendor">
+              {busy ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Plus className="w-4 h-4 mr-2" />} Simpan Vendor
+            </Button>
+          </div>
+        </form>
+      </Card>
+
+      <Card className="rounded-none border-border" data-testid="vendor-db-card">
+        <div className="px-6 py-4 border-b border-border flex items-center gap-3">
+          <Contact className="w-4 h-4 text-secondary" />
+          <div>
+            <div className="font-display font-bold tracking-tight">Vendors</div>
+            <div className="text-[10px] tracking-[0.22em] uppercase text-muted-foreground">{vendors.length} vendor · klik untuk riwayat & surat jalan</div>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm" data-testid="vendor-db-table">
+            <thead>
+              <tr className="border-b border-border bg-accent/30">
+                <Th></Th><Th>Vendor</Th><Th>Kontak PIC</Th><Th>Order</Th><Th>Total</Th><Th>Dibayar</Th><Th>Outstanding</Th><Th>Kirim (SJ)</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {vendors.length === 0 && (
+                <tr><td colSpan={8} className="px-6 py-10 text-center text-muted-foreground">Belum ada vendor.</td></tr>
+              )}
+              {vendors.map((v) => {
+                const isOpen = !!expanded[v.name];
+                return (
+                  <React.Fragment key={v.name}>
+                    <tr className="border-b border-border hover:bg-accent/40 cursor-pointer" onClick={() => toggle(v.name)} data-testid={`vendor-row-${v.name}`}>
+                      <Td>{isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}</Td>
+                      <Td className="font-semibold">{v.name}</Td>
+                      <Td className="text-xs text-muted-foreground">{v.contact_pic || "—"}</Td>
+                      <Td mono>{v.orders_count}</Td>
+                      <Td mono>{fmtIDR(v.total_value)}</Td>
+                      <Td mono className="text-[hsl(var(--success))]">{fmtIDR(v.total_paid)}</Td>
+                      <Td mono className={v.outstanding > 0 ? "text-primary font-semibold" : "text-muted-foreground"}>
+                        {v.outstanding > 0 ? fmtIDR(v.outstanding) : "LUNAS"}
+                      </Td>
+                      <Td mono>{v.shipment_count}</Td>
+                    </tr>
+                    {isOpen && (
+                      <tr className="border-b border-border bg-accent/20">
+                        <td colSpan={8} className="px-6 py-4 space-y-4">
+                          <div className="text-xs text-muted-foreground"><b className="text-foreground">Alamat:</b> {v.address || "—"} · <b className="text-foreground">PIC:</b> {v.contact_pic || "—"}</div>
+
+                          <div>
+                            <div className="font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground mb-2">Riwayat Pekerjaan Celupan</div>
+                            <table className="w-full text-xs" data-testid={`vendor-jobs-${v.name}`}>
+                              <thead>
+                                <tr className="text-muted-foreground font-mono">
+                                  <th className="text-left py-1">Job #</th><th className="text-left py-1">Item · Kerja</th>
+                                  <th className="text-right py-1">Kg</th><th className="text-right py-1">Total</th>
+                                  <th className="text-right py-1">Outstanding</th><th className="text-center py-1">Status</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {(v.jobs || []).length === 0 && <tr><td colSpan={6} className="py-2 text-center text-muted-foreground">Belum ada pekerjaan.</td></tr>}
+                                {(v.jobs || []).map((j) => (
+                                  <tr key={j.job_number} className="border-t border-border/60">
+                                    <td className="py-1 font-mono font-bold">{j.job_number}</td>
+                                    <td className="py-1">{j.color} {j.item_code} · {j.job_type}</td>
+                                    <td className="py-1 text-right font-mono">{j.total_kg} kg</td>
+                                    <td className="py-1 text-right font-mono">{fmtIDR(j.total)}</td>
+                                    <td className={`py-1 text-right font-mono ${j.outstanding > 0 ? "text-primary font-semibold" : "text-[hsl(var(--success))]"}`}>{j.outstanding > 0 ? fmtIDR(j.outstanding) : "Lunas"}</td>
+                                    <td className="py-1 text-center"><StatusPill status={j.status} /></td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+
+                          <div>
+                            <div className="font-mono text-[10px] tracking-[0.22em] uppercase text-muted-foreground mb-2">Record Surat Jalan (kirim kain ke vendor)</div>
+                            <table className="w-full text-xs" data-testid={`vendor-shipments-${v.name}`}>
+                              <thead>
+                                <tr className="text-muted-foreground font-mono">
+                                  <th className="text-left py-1">Surat Jalan</th><th className="text-left py-1">Ref</th>
+                                  <th className="text-right py-1">Roll</th><th className="text-right py-1">Kg</th><th className="text-left py-1">Tanggal</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {(v.shipments || []).length === 0 && <tr><td colSpan={5} className="py-2 text-center text-muted-foreground">Belum ada pengiriman.</td></tr>}
+                                {(v.shipments || []).map((s) => (
+                                  <tr key={s.surat_jalan_no} className="border-t border-border/60">
+                                    <td className="py-1 font-mono font-bold">{s.surat_jalan_no}</td>
+                                    <td className="py-1 font-mono">{s.ref}</td>
+                                    <td className="py-1 text-right font-mono">{s.roll_count}</td>
+                                    <td className="py-1 text-right font-mono">{s.total_kg} kg</td>
+                                    <td className="py-1 font-mono text-muted-foreground">{s.created_at ? new Date(s.created_at).toLocaleDateString("id-ID") : "—"}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>

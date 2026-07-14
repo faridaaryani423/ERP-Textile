@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 17: verified 3 revisions — multi-checkbox jenis pekerjaan (Celupan+Garukan) in celupan form, scan-based warehouse outbound (kain & celupan) with partial send + auto surat jalan, and new Purchasing Vendor Database. All backend (5/5) + all frontend flows PASSED. Fixed 1 critical seed bug (loop-variable shadowing corrupting productions.fabric_type into a dict) that made GET /api/productions return 500 and blocked most dashboards.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_results": {
+    "T1_production_multi_jobtype": "PASS - Celupan/Garukan checkboxes render, multi-select+deselect works, submit created 240-DMC-HTM5 (toast: 'Produksi celupan dibuat [240-DMC-HTM5] · stok kain dikunci')",
+    "T2_dye_jobs_shows_combined": "PASS - dye-jobs-table contains 'Celupan + Garukan'",
+    "T3_outbound_kain_scan": "PASS - No 'Kirim Semua' button; scan dialog opens; bogus code toast 'Roll XXX-YYY bukan bagian kiriman ini'; partial send created SJ-240-DMC-HTM5-01 (1 roll·22 kg); row remaining decreased 3→2",
+    "T4_outbound_celupan_scan": "PASS - same scan flow, created SJ-SO-1001-02 → PT Bumi Tekstil (1 roll·26.05 kg)",
+    "T5_vendor_database": "PASS - vendors-page loads, form saves new vendor, table lists PT Warna Jaya + CV Tekstil Warna with LUNAS/outstanding + shipment count; expand shows Alamat+PIC, vendor-jobs table (Lunas/PARTIAL statuses) and vendor-shipments table with SJ numbers, roll count, kg"
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration17_vendors_multi_scan.py",
+    "/app/test_reports/pytest/iter17.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "seed.py had a subtle loop-variable shadowing bug: inside make_celupan the shipment aggregation loop reassigned `g` (the gramasi param, a str) to a dict via setdefault, so subsequent inserts stored fabric_type as a dict — this crashed GET /api/productions with AttributeError on make_kain_code. Renamed inner var to `gl`. This should be added to lint/review checklist as a common Python foot-gun."
+  ],
+  "updated_files": [
+    "/app/backend/routers/seed.py (fix loop-var shadowing corrupting fabric_type)",
+    "/app/backend/tests/test_iteration17_vendors_multi_scan.py (new pytest suite: vendors, multi jobtype, partial shipment)"
+  ],
+  "success_rate": {"backend": "100% (5/5)", "frontend": "100% (5/5 flows)"},
+  "test_credentials": "See /app/memory/test_credentials.md — used production/warehouse/purchasing@twintextil.co.id / Demo@2026 and owner@twintextil.co.id / Owner@2026",
+  "seed_data_creation": "Forced /api/seed?force=true after fixing seed bug. Also created 1 new celupan (240-DMC-HTM5 Celupan+Garukan) + 1 new vendor 'PT Uji Vendor UI' + 1 vendor 'PT Uji Pytest' + 2 real shipments (SJ-240-DMC-HTM5-01 kain, SJ-SO-1001-02 celupan) during testing.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Seed data was consumed: 1 kain roll shipped from 240-DMC-HTM5 outbound group; 1 celupan roll shipped from SO-1001. Re-seed via POST /api/seed?force=true (as owner) if needed. New sidebar testid: 'nav-vendors', 'nav-input-celupan' (not 'nav-celupan-input'). Celupan form testids use 'cel-input-color/quantity/vendor' and 'cel-select-gramasi/yarn'. Login response uses 'access_token' key (not 'token').",
+  "rca of the issue": "Seed bug: in routers/seed.py make_celupan(), the outer function parameter `g` (gramasi str, e.g. '240') was shadowed inside the shipment-line aggregation loop by `g = _lines.setdefault(...)` which returned a dict. Subsequent `db.productions.insert_one({...'fabric_type': g,...})` and `add_rolls(..., g, ...)` then stored the dict. GET /api/productions line 55 calls make_kain_code(d.get('fabric_type'), ...) which calls .strip() on the dict → AttributeError → 500 blocks nearly every dashboard load. Fix: renamed the inner loop var to `gl`. Verified productions.count_documents({}) → 9 with 0 bad docs post-fix. This iteration 17 has now been mitigated end-to-end."
+}

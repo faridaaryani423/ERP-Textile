@@ -7,14 +7,14 @@ from starlette.middleware.cors import CORSMiddleware
 from core import (db, make_id, now_iso, make_item_code, hash_password, verify_password,
                   get_current_user)
 from routers import (auth, users, items, production, warehouse, sales, purchasing,
-                     accounting, realtime, seed)
+                     accounting, realtime, seed, vendors)
 
 app = FastAPI(title="Textile ERP API")
 api_router = APIRouter(prefix="/api")
 
 # Domain routers (all mounted under /api)
 for module in (auth, users, items, production, warehouse, sales, purchasing,
-               accounting, realtime, seed):
+               accounting, realtime, seed, vendors):
     api_router.include_router(module.router)
 
 

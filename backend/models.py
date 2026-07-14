@@ -38,6 +38,11 @@ class CelupanCreate(BaseModel):
     job_type: str             # "Celupan" | "Garukan"
     vendor: str
 
+class VendorCreate(BaseModel):
+    name: str
+    address: Optional[str] = None
+    contact_pic: Optional[str] = None
+
 class DyeJobPrice(BaseModel):
     price_per_kg: float = Field(ge=0)
 
