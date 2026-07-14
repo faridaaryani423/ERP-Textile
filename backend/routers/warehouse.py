@@ -48,12 +48,41 @@ async def warehouse_inbound(type: str = "kain", _u: dict = Depends(get_current_u
     return _group_rolls(rolls)
 
 
+async def _annotate_locks(rolls: List[dict]):
+    """Attach a human-readable `locked_by` label to each reserved roll so
+    warehouse operators know which process (Celupan job / Sales order) holds it."""
+    cel_ids = {r.get("reserved_for_id") for r in rolls
+               if r.get("status") == "reserved" and r.get("reserved_for_type") == "celupan" and r.get("reserved_for_id")}
+    so_ids = {r.get("reserved_for_id") for r in rolls
+              if r.get("status") == "reserved" and r.get("reserved_for_type") == "sales" and r.get("reserved_for_id")}
+    cel_map, so_map = {}, {}
+    if cel_ids:
+        for c in await db.productions.find({"id": {"$in": list(cel_ids)}}, {"_id": 0}).to_list(2000):
+            cel_map[c["id"]] = c
+    if so_ids:
+        for o in await db.sales_orders.find({"id": {"$in": list(so_ids)}}, {"_id": 0}).to_list(2000):
+            so_map[o["id"]] = o
+    for r in rolls:
+        if r.get("status") != "reserved":
+            continue
+        t, tid = r.get("reserved_for_type"), r.get("reserved_for_id")
+        if t == "celupan":
+            c = cel_map.get(tid)
+            r["locked_by"] = {"kind": "celupan", "ref": c.get("item_code") if c else tid,
+                              "dest": c.get("vendor") if c else "?", "dest_label": "Vendor"}
+        elif t == "sales":
+            o = so_map.get(tid)
+            r["locked_by"] = {"kind": "sales", "ref": o.get("order_number") if o else tid,
+                              "dest": o.get("customer") if o else "?", "dest_label": "Customer"}
+
+
 @router.get("/warehouse/stock")
 async def warehouse_stock(type: str = "kain", _u: dict = Depends(get_current_user)):
     """In-stock + reserved (locked) rolls grouped by item code. Reserved rolls
     still count as physical stock (qty reduces only on scan-out)."""
     rolls = await db.rolls.find({"status": {"$in": ["in_stock", "reserved"]}, "type": type},
                                 {"_id": 0}).sort("received_at", -1).to_list(3000)
+    await _annotate_locks(rolls)
     return _group_rolls(rolls)
 
 

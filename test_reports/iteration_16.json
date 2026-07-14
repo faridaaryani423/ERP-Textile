@@ -1,0 +1,33 @@
+{
+  "summary": "Verified P1 feature: 'Roll Dikunci Oleh' lock indicator in Warehouse Celupan stock roll-detail dialog. Tested as warehouse user on celupan lane (per note that only celupan has reserved rolls in seed).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_results": {
+    "login_warehouse_user": "PASS",
+    "navigate_to_gudang_celupan_stok": "PASS - Stok Celupan shows table with Terkunci column (240-DMC-HTM5: 6, 240-SUN-NEV: 4)",
+    "stock_table_testid": "PASS - data-testid=stock-table present",
+    "click_lihat_roll_240-DMC-HTM5": "PASS - btn-details-240-DMC-HTM5 clickable",
+    "roll_detail_dialog_opens": "PASS - data-testid=roll-detail-dialog present",
+    "lock_indicators_visible": "PASS - 6 lock badges present matching Terkunci count",
+    "specific_lock_testid": "PASS - roll-lock-240-DMC-HTM5-202607141449-01 exists",
+    "lock_text_content": "PASS - shows 'Terkunci oleh Sales Order SO-1001 → Customer PT Bumi Tekstil'",
+    "warning_colored_border": "PASS - border uses hsl(var(--warning))/40 (rgba(251,213,45,0.4))",
+    "non_reserved_rolls_no_lock": "PASS - 9 unlocked cards (rolls 07-15) do NOT contain roll-lock element",
+    "qr_barcode_toggle": "PASS - QR/Barcode toggle buttons work",
+    "print_buttons_render": "PASS - 'Print Semua QR (15)' button visible"
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (skipped per request)", "frontend": "100%"},
+  "test_credentials": "warehouse@twintextil.co.id / Demo@2026",
+  "seed_data_creation": "None - used existing seed",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Owner sidebar doesn't include Gudang nav directly; use warehouse user for warehouse module. Celupan lane has reserved rolls (SO-1001→PT Bumi Tekstil for 240-DMC-HTM5, SO-1002→CV Sandang Jaya for 240-SUN-NEV). Kain lane has no reservations in current seed."
+}

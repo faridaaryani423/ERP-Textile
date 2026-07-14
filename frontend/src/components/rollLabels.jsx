@@ -6,7 +6,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "./ui/dialog";
 import { ScrollArea } from "./ui/scroll-area";
-import { QrCode, Printer, Barcode as BarcodeIcon } from "lucide-react";
+import { QrCode, Printer, Barcode as BarcodeIcon, Lock } from "lucide-react";
 
 export const ROLL_CODE_PATTERN = /^[A-Z0-9]{2,5}-[A-Z0-9]{2,5}-[A-Z0-9]{2,5}-\d{12}-\d{2,}$/;
 
@@ -201,8 +201,10 @@ export function RollDetailDialog({ group, open, setOpen }) {
 
         <ScrollArea className="max-h-[60vh]">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" data-testid="roll-detail-grid">
-            {group.rolls.map((r) => (
-              <div key={r.roll_code} className="relative border border-border p-3 flex flex-col gap-2" data-testid={`roll-card-${r.roll_code}`}>
+            {group.rolls.map((r) => {
+              const lb = r.locked_by;
+              return (
+              <div key={r.roll_code} className={`relative border p-3 flex flex-col gap-2 ${lb ? "border-[hsl(var(--warning))] bg-[hsl(var(--warning))]/5" : "border-border"}`} data-testid={`roll-card-${r.roll_code}`}>
                 {/* Code (QR or Barcode) — centered, barcode scales to card width */}
                 <div className="bg-white border border-border px-2 py-2 flex items-center justify-center min-h-[72px]">
                   <div className="qr-host" style={{ display: isQR ? "block" : "none" }}>
@@ -222,12 +224,26 @@ export function RollDetailDialog({ group, open, setOpen }) {
                     </div>
                   </div>
                 </div>
+                {/* Lock indicator — which process reserves this roll */}
+                {lb && (
+                  <div className="flex items-start gap-1.5 border-t border-[hsl(var(--warning))]/40 pt-1.5 text-[hsl(var(--warning))]" data-testid={`roll-lock-${r.roll_code}`}>
+                    <Lock className="w-3 h-3 mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-mono text-[9px] tracking-[0.18em] uppercase opacity-80">Terkunci oleh</div>
+                      <div className="font-mono text-[11px] font-bold break-all leading-tight">
+                        {lb.kind === "celupan" ? "Celupan" : "Sales Order"} {lb.ref}
+                      </div>
+                      <div className="font-mono text-[10px] opacity-90 truncate">→ {lb.dest_label} {lb.dest}</div>
+                    </div>
+                  </div>
+                )}
                 <Button size="icon" variant="outline" className="rounded-none h-7 w-7 absolute top-2 right-2"
                   onClick={() => printRollLabel(r, group, codeType)} data-testid={`btn-roll-print-${r.roll_code}`}>
                   {isQR ? <QrCode className="w-3.5 h-3.5" /> : <BarcodeIcon className="w-3.5 h-3.5" />}
                 </Button>
               </div>
-            ))}
+              );
+            })}
           </div>
         </ScrollArea>
         <DialogFooter>
