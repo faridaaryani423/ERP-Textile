@@ -31,7 +31,7 @@ RoleType = Literal["owner", "production", "warehouse", "purchasing", "sales", "a
 # Item Code Catalog
 # =====================================================================
 FABRIC_CODES = {
-    "280": "280", "230": "230", "200": "200",
+    "240": "240", "280": "280", "RIB": "RIB",
 }
 COLOR_CODES = {
     "HITAM 516": "HTM5", "MOCA 38": "MOC38", "MAROON": "MRN", "NEVY": "NEV",
@@ -49,9 +49,27 @@ COLOR_BY_CODE = {v: k for k, v in COLOR_CODES.items()}
 
 # Yarn type -> 3-letter code (part of the item code)
 YARN_CODES = {
-    "Sunson": "SUN", "DMC": "DMC", "SuperBTX": "SBX", "Unico": "UNI", "Jawa": "JAW",
+    "DMC": "DMC", "SUNSON": "SUN", "DMC Hitam": "DMH", "Pull PE": "PPE", "Rib Warna": "RIB",
 }
 YARN_BY_CODE = {v: k for k, v in YARN_CODES.items()}
+
+# Grammage -> allowed yarn types (business rule)
+GRAMMAGE_YARNS = {
+    "240": ["DMC", "SUNSON", "DMC Hitam"],
+    "280": ["Pull PE"],
+    "RIB": ["Rib Warna"],
+}
+# Yarns for which the machine (mesin) selection is disabled
+YARN_NO_MESIN = {"DMC Hitam", "Pull PE", "Rib Warna"}
+MESIN_OPTIONS = ["34", "36"]
+
+
+def make_kain_code(gramasi: str, yarn: str, mesin: str = None) -> str:
+    """Kain (raw fabric) code: GRAMASI-YARN[-MESIN] (no color)."""
+    g = (gramasi or "").strip(); y = (yarn or "").strip(); m = (mesin or "").strip()
+    gc = FABRIC_CODES.get(g, g[:3].upper())
+    yc = YARN_CODES.get(y, y[:3].upper())
+    return f"{gc}-{yc}-{m}" if m else f"{gc}-{yc}"
 
 
 def make_item_code(gramasi: str, yarn: str, color: str) -> str:
@@ -72,21 +90,25 @@ def decode_item_code(code: str) -> Optional[dict]:
     if not code or "-" not in code:
         return None
     parts = code.upper().split("-")
-    # New format: GRAMASI-YARN-COLOR
     if len(parts) == 3:
         g = FABRIC_BY_CODE.get(parts[0])
         y = YARN_BY_CODE.get(parts[1])
-        c = COLOR_BY_CODE.get(parts[2])
-        if not g or not c:
-            return None
-        return {"item_code": code.upper(), "fabric_type": g, "yarn": y, "color": c}
-    # Legacy format: GRAMASI-COLOR
+        if parts[2] in COLOR_BY_CODE:
+            c = COLOR_BY_CODE.get(parts[2])
+            if g and c:
+                return {"item_code": code.upper(), "fabric_type": g, "yarn": y, "color": c, "kind": "celupan"}
+        if g and y:
+            return {"item_code": code.upper(), "fabric_type": g, "yarn": y, "mesin": parts[2], "kind": "kain"}
+        return None
     if len(parts) == 2:
         g = FABRIC_BY_CODE.get(parts[0])
+        y = YARN_BY_CODE.get(parts[1])
+        if g and y:
+            return {"item_code": code.upper(), "fabric_type": g, "yarn": y, "kind": "kain"}
         c = COLOR_BY_CODE.get(parts[1])
-        if not g or not c:
-            return None
-        return {"item_code": code.upper(), "fabric_type": g, "color": c}
+        if g and c:
+            return {"item_code": code.upper(), "fabric_type": g, "color": c}
+        return None
     return None
 
 

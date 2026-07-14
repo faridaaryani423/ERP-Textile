@@ -81,6 +81,10 @@ export default function Purchasing({ activeSection }) {
     [filteredPOs]
   );
 
+  if (activeSection === "dye-jobs") {
+    return <DyeJobsSection />;
+  }
+
   if (activeSection === "po-payables") {
     return (
       <div data-testid="purchasing-payables-page">
@@ -393,6 +397,78 @@ function Th({ children, className = "" }) {
 function Td({ children, mono, className = "" }) {
   return <td className={`px-4 py-3 ${mono ? "font-mono" : ""} ${className}`}>{children}</td>;
 }
+function DyeJobsSection() {
+  const { dyeJobs, setDyePrice, payDyeJob } = useApp();
+  const [priceDraft, setPriceDraft] = useState({});
+  const [payDraft, setPayDraft] = useState({});
+  const [busy, setBusy] = useState(null);
+  const savePrice = async (j) => {
+    const p = parseFloat(priceDraft[j.id] ?? j.price_per_kg);
+    if (Number.isNaN(p) || p < 0) return toast.error("Harga tidak valid");
+    setBusy(j.id + "-price");
+    try { await setDyePrice(j.id, p); toast.success(`Harga ${j.job_number} disimpan`); }
+    catch (e) { toast.error(e?.response?.data?.detail || "Gagal"); }
+    finally { setBusy(null); }
+  };
+  const pay = async (j) => {
+    const a = parseFloat(payDraft[j.id]);
+    if (Number.isNaN(a) || a < 0) return toast.error("Jumlah tidak valid");
+    if (a < (j.amount_paid || 0)) return toast.error("Tidak bisa mengurangi pembayaran");
+    setBusy(j.id + "-pay");
+    try { await payDyeJob(j.id, a); toast.success(`Pembayaran ${j.job_number} tercatat`); }
+    catch (e) { toast.error(e?.response?.data?.detail || "Gagal"); }
+    finally { setBusy(null); }
+  };
+  return (
+    <div data-testid="dye-jobs-page">
+      <PageHeader title="PEKERJAAN CELUPAN" sub="Dyeing Work Orders · dari Produksi Celupan" />
+      <Card className="rounded-none border-border" data-testid="dye-jobs-card">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm" data-testid="dye-jobs-table">
+            <thead><tr className="border-b border-border bg-accent/30">
+              <Th>Job</Th><Th>Vendor</Th><Th>Item · Kerja</Th><Th>Roll</Th><Th>Kg</Th>
+              <Th>Harga/kg</Th><Th>Total</Th><Th>Dibayar</Th><Th>Status</Th><Th className="text-right">Bayar</Th>
+            </tr></thead>
+            <tbody>
+              {dyeJobs.length === 0 && <tr><td colSpan={10} className="px-6 py-10 text-center text-muted-foreground">Belum ada pekerjaan celupan.</td></tr>}
+              {dyeJobs.map((j) => (
+                <tr key={j.id} className="border-b border-border last:border-0 hover:bg-accent/40" data-testid={`dye-row-${j.job_number}`}>
+                  <Td mono className="font-bold">{j.job_number}</Td>
+                  <Td>{j.vendor}</Td>
+                  <Td className="text-xs">{j.color} {j.item_code}<div className="text-muted-foreground">{j.job_type}</div></Td>
+                  <Td mono>{j.quantity_rolls}</Td>
+                  <Td mono>{j.total_kg} kg</Td>
+                  <Td>
+                    <div className="flex gap-1 items-center">
+                      <Input type="number" step="100" defaultValue={j.price_per_kg || ""} placeholder="0"
+                        onChange={(e) => setPriceDraft({ ...priceDraft, [j.id]: e.target.value })}
+                        className="rounded-none border-border font-mono h-8 w-24" data-testid={`dye-price-${j.job_number}`} />
+                      <Button size="sm" variant="outline" disabled={busy === j.id + "-price"} onClick={() => savePrice(j)}
+                        className="rounded-none border-border h-8" data-testid={`dye-price-save-${j.job_number}`}>Simpan</Button>
+                    </div>
+                  </Td>
+                  <Td mono className="font-semibold">{fmtIDR(j.total)}</Td>
+                  <Td mono>{fmtIDR(j.amount_paid)}</Td>
+                  <Td><StatusPill status={j.status} /></Td>
+                  <Td className="text-right">
+                    <div className="flex gap-1 items-center justify-end">
+                      <Input type="number" step="10000" defaultValue={j.amount_paid || ""} placeholder="0"
+                        onChange={(e) => setPayDraft({ ...payDraft, [j.id]: e.target.value })}
+                        className="rounded-none border-border font-mono h-8 w-28" data-testid={`dye-pay-${j.job_number}`} />
+                      <Button size="sm" disabled={busy === j.id + "-pay" || !j.total} onClick={() => pay(j)}
+                        className="rounded-none bg-primary text-primary-foreground h-8" data-testid={`dye-pay-save-${j.job_number}`}>Bayar</Button>
+                    </div>
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
 function PageHeader({ title, sub }) {
   return (
     <div className="mb-8">

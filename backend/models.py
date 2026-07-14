@@ -25,8 +25,21 @@ class UserPublic(BaseModel):
     id: str; email: EmailStr; name: str; roles: List[str]; created_at: str
 
 class ProductionCreate(BaseModel):
-    fabric_type: str; color: str; quantity_rolls: int
-    operator: Optional[str] = "Sunson"
+    fabric_type: str          # gramasi (240/280/RIB)
+    operator: str             # jenis benang
+    mesin: Optional[str] = None
+    quantity_rolls: int
+
+class CelupanCreate(BaseModel):
+    fabric_type: str          # gramasi
+    operator: str             # jenis benang
+    color: str                # warna kain
+    quantity_rolls: int = Field(gt=0)
+    job_type: str             # "Celupan" | "Garukan"
+    vendor: str
+
+class DyeJobPrice(BaseModel):
+    price_per_kg: float = Field(ge=0)
 
 class StockApprove(BaseModel):
     item_code: str
@@ -41,6 +54,7 @@ class ProductionProgress(BaseModel):
 
 class ScanInPayload(BaseModel):
     roll_code: str
+    expected_type: Optional[str] = None   # "kain" | "celupan"
 
 class SalesItemScan(BaseModel):
     roll_code: str
@@ -64,8 +78,9 @@ class PurchaseOrderCreate(BaseModel):
     payment_due_date: Optional[str] = None
 
 class ShipmentCreate(BaseModel):
-    order_id: str
-    roll_codes: Optional[List[str]] = None  # None/empty = ship all unshipped
+    target_type: str                        # "celupan" (kain->vendor) | "sales" (celupan->customer)
+    target_id: str
+    roll_codes: Optional[List[str]] = None  # None/empty = ship all reserved rolls for the target
 
 class PriceUpsert(BaseModel):
     price_per_kg: float = Field(ge=0)

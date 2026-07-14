@@ -14,8 +14,8 @@ import SalesAnalytics from "../../pages/SalesAnalytics";
 
 const DEFAULT_SECTION = {
   owner: "dashboard",
-  production: "input-production",
-  warehouse: "inbound-pending",
+  production: "input-kain",
+  warehouse: "inbound-kain",
   purchasing: "create-po",
   sales: "create-order",
   accounting: "transactions",

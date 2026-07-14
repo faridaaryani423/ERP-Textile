@@ -2,9 +2,46 @@ from fastapi import APIRouter, Depends, HTTPException
 from typing import List
 
 from core import db, make_id, now_iso, add_event, clean, derive_status, get_current_user, require_roles
-from models import PurchaseOrderCreate, PaymentUpdate, PurchaseOrder
+from models import PurchaseOrderCreate, PaymentUpdate, PurchaseOrder, DyeJobPrice
 
 router = APIRouter()
+
+
+# ---- Dyeing work orders (celupan jobs) sent from Production, priced & paid here ----
+@router.get("/dye-jobs")
+async def list_dye_jobs(_u: dict = Depends(get_current_user)):
+    return await db.dye_jobs.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+
+
+@router.put("/dye-jobs/{job_id}/price")
+async def set_dye_price(job_id: str, payload: DyeJobPrice, _u: dict = Depends(require_roles("purchasing"))):
+    job = await db.dye_jobs.find_one({"id": job_id}, {"_id": 0})
+    if not job: raise HTTPException(404, "Pekerjaan celupan tidak ditemukan")
+    price = round(float(payload.price_per_kg), 2)
+    total = round(float(job.get("total_kg", 0)) * price, 2)
+    status = derive_status(float(job.get("amount_paid", 0)), total) if total > 0 else "pending"
+    await db.dye_jobs.update_one({"id": job_id},
+        {"$set": {"price_per_kg": price, "total": total, "status": status}})
+    return await db.dye_jobs.find_one({"id": job_id}, {"_id": 0})
+
+
+@router.patch("/dye-jobs/{job_id}/payment")
+async def pay_dye_job(job_id: str, payload: PaymentUpdate, _u: dict = Depends(require_roles("purchasing"))):
+    job = await db.dye_jobs.find_one({"id": job_id}, {"_id": 0})
+    if not job: raise HTTPException(404, "Pekerjaan celupan tidak ditemukan")
+    total = float(job.get("total", 0))
+    amount_paid = min(float(payload.amount_paid), total) if total > 0 else 0.0
+    delta = round(amount_paid - float(job.get("amount_paid", 0)), 2)
+    status = derive_status(amount_paid, total) if total > 0 else "pending"
+    await db.dye_jobs.update_one({"id": job_id}, {"$set": {"amount_paid": amount_paid, "status": status}})
+    if delta > 0:
+        await db.transactions.insert_one({"id": make_id(), "ref": job["job_number"],
+            "description": f"Bayar pekerjaan {job['job_type']} ke {job['vendor']}",
+            "type": "expense", "amount": delta, "created_at": now_iso()})
+        await add_event("dye_payment_sent",
+            f"Bayar {job['job_type']} {job['job_number']} ke {job['vendor']} — Rp {delta:,.0f}",
+            {"job_id": job_id, "amount": delta})
+    return await db.dye_jobs.find_one({"id": job_id}, {"_id": 0})
 
 
 @router.get("/purchase-orders", response_model=List[PurchaseOrder])

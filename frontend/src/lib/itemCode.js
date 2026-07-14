@@ -1,11 +1,17 @@
-// Item code helpers — mirror of backend catalog so the UI can resolve without network calls.
-// Item code format: GRAMASI-YARN-COLOR (e.g. 280-SUN-HTM5)
-export const FABRIC_CODES = {
-  "280": "280", "230": "230", "200": "200",
-};
+// Item code helpers — mirror of backend catalog.
+// Kain:    GRAMASI-YARN[-MESIN]        (no color)
+// Celupan: GRAMASI-YARN-COLOR
+export const FABRIC_CODES = { "240": "240", "280": "280", "RIB": "RIB" };
 export const YARN_CODES = {
-  "Sunson": "SUN", "DMC": "DMC", "SuperBTX": "SBX", "Unico": "UNI", "Jawa": "JAW",
+  "DMC": "DMC", "SUNSON": "SUN", "DMC Hitam": "DMH", "Pull PE": "PPE", "Rib Warna": "RIB",
 };
+export const GRAMMAGE_YARNS = {
+  "240": ["DMC", "SUNSON", "DMC Hitam"],
+  "280": ["Pull PE"],
+  "RIB": ["Rib Warna"],
+};
+export const YARN_NO_MESIN = ["DMC Hitam", "Pull PE", "Rib Warna"];
+export const MESIN_OPTIONS = ["34", "36"];
 export const COLOR_CODES = {
   "HITAM 516": "HTM5", "MOCA 38": "MOC38", "MAROON": "MRN", "NEVY": "NEV",
   "H. BOTOL": "HBTL", "UNGU MD": "UNGMD", "KUBUS": "KBS", "PUTIH 138": "PTH13",
@@ -25,27 +31,36 @@ export const FABRICS = Object.keys(FABRIC_CODES);
 export const YARNS = Object.keys(YARN_CODES);
 export const COLORS = Object.keys(COLOR_CODES);
 
+const gc = (g) => FABRIC_CODES[g] || (g || "").slice(0, 3).toUpperCase();
+const yc = (y) => (y ? (YARN_CODES[y] || y.slice(0, 3).toUpperCase()) : "");
+const cc = (c) => COLOR_CODES[c] || (c || "").replace(/\s/g, "").slice(0, 3).toUpperCase();
+
+// Kain code (with optional mesin)
+export function makeKainCode(gramasi, yarn, mesin) {
+  const m = (mesin || "").trim();
+  return m ? `${gc(gramasi)}-${yc(yarn)}-${m}` : `${gc(gramasi)}-${yc(yarn)}`;
+}
+// Celupan code (with color)
 export function makeItemCode(gramasi, yarn, color) {
-  const gc = FABRIC_CODES[gramasi] || (gramasi || "").slice(0, 3).toUpperCase();
-  const yc = yarn ? (YARN_CODES[yarn] || yarn.slice(0, 3).toUpperCase()) : "";
-  const cc = COLOR_CODES[color] || (color || "").replace(/\s/g, "").slice(0, 3).toUpperCase();
-  return yc ? `${gc}-${yc}-${cc}` : `${gc}-${cc}`;
+  const y = yc(yarn);
+  return y ? `${gc(gramasi)}-${y}-${cc(color)}` : `${gc(gramasi)}-${cc(color)}`;
 }
 
 export function decodeItemCode(code) {
   if (!code || !code.includes("-")) return null;
   const parts = code.toUpperCase().split("-");
   if (parts.length === 3) {
-    const g = FABRIC_BY_CODE[parts[0]]; const y = YARN_BY_CODE[parts[1]]; const c = COLOR_BY_CODE[parts[2]];
-    if (!g || !c) return null;
-    return { item_code: code.toUpperCase(), fabric_type: g, yarn: y, color: c };
+    const g = FABRIC_BY_CODE[parts[0]], y = YARN_BY_CODE[parts[1]];
+    if (COLOR_BY_CODE[parts[2]] && g) return { item_code: code.toUpperCase(), fabric_type: g, yarn: y, color: COLOR_BY_CODE[parts[2]], kind: "celupan" };
+    if (g && y) return { item_code: code.toUpperCase(), fabric_type: g, yarn: y, mesin: parts[2], kind: "kain" };
+    return null;
   }
   if (parts.length === 2) {
-    const g = FABRIC_BY_CODE[parts[0]]; const c = COLOR_BY_CODE[parts[1]];
-    if (!g || !c) return null;
-    return { item_code: code.toUpperCase(), fabric_type: g, color: c };
+    const g = FABRIC_BY_CODE[parts[0]], y = YARN_BY_CODE[parts[1]];
+    if (g && y) return { item_code: code.toUpperCase(), fabric_type: g, yarn: y, kind: "kain" };
+    return null;
   }
   return null;
 }
 
-export const ITEM_CODE_PATTERN = /^[A-Z0-9]{2,5}-[A-Z0-9]{2,5}-[A-Z0-9]{2,5}$/;
+export const ITEM_CODE_PATTERN = /^[A-Z0-9]{2,6}(-[A-Z0-9]{2,6}){1,2}$/;

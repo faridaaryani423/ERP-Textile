@@ -1,6 +1,21 @@
 # TEXTILA ERP — Textile Manufacturing & Retail (Mockup → MVP)
 
 
+## Iteration 19 (2026-07) — Alur Produksi Kain + Celupan (2-tahap), Warehouse 6-jalur, Vendor work orders, Reservasi stok
+
+**Perubahan besar multi-modul:**
+- **Produksi Kain** (kain mentah, TANPA warna): field Gramasi (240/280/RIB), Jenis Benang, Mesin (34/36), Jumlah Roll. Aturan dependensi: 240→[DMC/SUNSON/DMC Hitam] (DMC Hitam ⇒ mesin disable), 280→[Pull PE] mesin disable, RIB→[Rib Warna] mesin disable. Kode = `GRAMASI-BENANG[-MESIN]` (mesin dihilangkan bila disable), roll code + `-timestamp-urutan`.
+- **Kode benang 3-huruf**: DMC→DMC, SUNSON→SUN, DMC Hitam→DMH, Pull PE→PPE, Rib Warna→RIB. Gramasi codes: 240/280/RIB.
+- **Produksi Celupan** (lanjutan): Gramasi, Benang, Warna Kain, Jumlah Roll, Jenis Pekerjaan (Celupan/Garukan), Vendor (dari daftar supplier purchasing). Saat dibuat → **mengunci** N roll kain in-stock yang cocok (gramasi+benang, opsi a) sebagai `reserved`; membuat **dye job** di Purchasing (muncul segera). Roll update/QR/mark-complete (wajib kg per roll) menghasilkan roll celupan (dengan warna). Kode `GRAMASI-BENANG-WARNA`.
+- **Model Reservasi/Locking**: buat celupan/sales → roll `reserved` (qty belum berkurang, tak bisa dipakai proses lain). **Warehouse scan-out** (`/shipments`, target celupan→vendor / sales→customer) baru mengubah `reserved`→`shipped` (qty berkurang).
+- **Warehouse 6 jalur**: Inbound/Stock/Outbound × Kain/Celupan. Scan-in cek tipe (`expected_type`) — kain tak bisa discan di jalur celupan & sebaliknya. Outbound Kain→Vendor, Outbound Celupan→Customer. Stok menampilkan kolom "Terkunci".
+- **Purchasing → Pekerjaan Celupan (dye jobs)**: daftar per vendor, input Harga/kg (Simpan) + Pembayaran (Bayar). Total = total_kg × harga/kg; pembayaran → transaksi `expense`; sisa masuk **Payables** (utang).
+- **Sales**: kini me-**reserve** roll celupan (whole-roll), bukan potong kg langsung; deduksi saat Outbound Celupan.
+- Roll model: field `type` (kain/celupan), `mesin`, `color` (null utk kain), `reserved_for_type/id`. Backend: `core.make_kain_code`, `GRAMMAGE_YARNS`, `YARN_NO_MESIN`; router baru `/celupan`, `/dye-jobs*`, `/warehouse/outbound`; `/shipments` digeneralisasi (target_type). Seed dibangun ulang untuk model baru.
+
+**Status uji**: Backend diverifikasi menyeluruh via curl (celupan lock, outbound→vendor, validasi gramasi/benang & stok, scan-in type-check, dye pricing+payment, payables, sales reserve, outbound→customer). Frontend diverifikasi via screenshot (Produksi Kain conditional mesin, Celupan form, 6 jalur Warehouse, Purchasing dye jobs) — 0 console error. **testing_agent belum dijalankan** untuk fitur besar ini.
+
+
 ## Iteration 18 (2026-07) — UI polish (barcode cards) + frontend refactor (extract rollLabels)
 
 - **Perbaikan tampilan barcode**: kartu roll di `RollDetailDialog` diubah dari layout horizontal (barcode meluber & teks bertumpuk) menjadi **vertikal rapi** — barcode/QR di atas menyesuaikan lebar kartu (`[&_svg]:w-full`), kode roll + berat + tanggal di bawah, tombol print di pojok kanan atas.

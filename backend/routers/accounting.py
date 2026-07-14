@@ -27,8 +27,19 @@ async def payables(_u: dict = Depends(get_current_user)):
     pos = await db.purchase_orders.find(
         {"$expr": {"$lt": ["$amount_paid", "$total"]}}, {"_id": 0}
     ).sort("payment_due_date", 1).to_list(500)
-    total = sum(float(p["total"]) - float(p.get("amount_paid", 0)) for p in pos)
-    return {"items": pos, "total_outstanding": round(total, 2), "count": len(pos)}
+    for p in pos:
+        p["kind"] = "purchase"
+    jobs = await db.dye_jobs.find(
+        {"$expr": {"$lt": ["$amount_paid", "$total"]}, "total": {"$gt": 0}}, {"_id": 0}
+    ).to_list(500)
+    for j in jobs:
+        j["kind"] = "dye_job"
+        j.setdefault("supplier", j.get("vendor"))
+        j.setdefault("po_number", j.get("job_number"))
+        j.setdefault("item_description", f"{j.get('job_type')} {j.get('color')} {j.get('item_code')}")
+    items = pos + jobs
+    total = sum(float(x["total"]) - float(x.get("amount_paid", 0)) for x in items)
+    return {"items": items, "total_outstanding": round(total, 2), "count": len(items)}
 
 
 @router.get("/events")

@@ -47,8 +47,14 @@ export function AppProvider({ children }) {
   const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || "light");
 
   const [productions, setProductions] = useState([]);
+  const [celupanProductions, setCelupanProductions] = useState([]);
   const [stock, setStock] = useState([]);
+  const [celupanStock, setCelupanStock] = useState([]);
   const [inbound, setInbound] = useState([]);
+  const [celupanInbound, setCelupanInbound] = useState([]);
+  const [kainOutbound, setKainOutbound] = useState([]);
+  const [celupanOutbound, setCelupanOutbound] = useState([]);
+  const [dyeJobs, setDyeJobs] = useState([]);
   const [prices, setPrices] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [salesOrders, setSalesOrders] = useState([]);
@@ -76,13 +82,18 @@ export function AppProvider({ children }) {
   const refetchAll = useCallback(async () => {
     if (!isAuthenticated) return;
     try {
-      const [p, s, ib, so, sh, po, tx, ev, k, rc, pb, pr, cu] = await Promise.all([
-        api.listProductions(), api.listStock(), api.listInbound(), api.listSalesOrders(),
-        api.listShipments(), api.listPurchaseOrders(), api.listTransactions(),
+      const [p, cp, s, cs, ib, cib, ko, co, dj, so, sh, po, tx, ev, k, rc, pb, pr, cu] = await Promise.all([
+        api.listProductions("kain"), api.listProductions("celupan"),
+        api.listStock("kain"), api.listStock("celupan"),
+        api.listInbound("kain"), api.listInbound("celupan"),
+        api.listOutbound("kain"), api.listOutbound("celupan"), api.listDyeJobs(),
+        api.listSalesOrders(), api.listShipments(), api.listPurchaseOrders(), api.listTransactions(),
         api.listEvents(30), api.getKpi(), api.getReceivables(), api.getPayables(),
         api.listPrices(), api.listCustomers(),
       ]);
-      setProductions(p); setStock(s); setInbound(ib);
+      setProductions(p); setCelupanProductions(cp);
+      setStock(s); setCelupanStock(cs); setInbound(ib); setCelupanInbound(cib);
+      setKainOutbound(ko); setCelupanOutbound(co); setDyeJobs(dj);
       setSalesOrders(so); setShipments(sh); setPurchaseOrders(po);
       setTransactions(tx); setEvents(ev); setKpi(k);
       setReceivables(rc); setPayables(pb); setPrices(pr); setCustomers(cu);
@@ -130,25 +141,29 @@ export function AppProvider({ children }) {
   }, [isAuthenticated, refetchAll]);
 
   const createProduction = async (p) => { const r = await api.createProduction(p); await refetchAll(); return r; };
-  const completeProduction = async (id) => { await api.completeProduction(id); await refetchAll(); };
+  const createCelupan = async (p) => { const r = await api.createCelupan(p); await refetchAll(); return r; };
   const updateProductionProgress = async (id, weights) => { const r = await api.updateProductionProgress(id, weights); await refetchAll(); return r; };
-  const scanInRoll = async (roll_code) => { const r = await api.scanInRoll(roll_code); await refetchAll(); return r; };
+  const scanInRoll = async (roll_code, expected_type) => { const r = await api.scanInRoll(roll_code, expected_type); await refetchAll(); return r; };
   const updatePrice = async (code, price) => { const r = await api.upsertPrice(code, price); await refetchAll(); return r; };
   const createSalesOrder = async (p) => { const r = await api.createSalesOrder(p); await refetchAll(); return r; };
   const updateSalesPayment = async (id, amt) => { await api.updateSalesPayment(id, amt); await refetchAll(); };
   const createShipment = async (p) => { const r = await api.createShipment(p); await refetchAll(); return r; };
   const createPurchaseOrder = async (p) => { const r = await api.createPurchaseOrder(p); await refetchAll(); return r; };
   const updatePurchasePayment = async (id, amt) => { await api.updatePurchasePayment(id, amt); await refetchAll(); };
+  const setDyePrice = async (id, price) => { const r = await api.setDyePrice(id, price); await refetchAll(); return r; };
+  const payDyeJob = async (id, amt) => { const r = await api.payDyeJob(id, amt); await refetchAll(); return r; };
 
   const value = {
     role, activeRole, setActiveRole, userRoles,
     theme, setTheme,
-    productions, stock, inbound, prices, customers, salesOrders, shipments, purchaseOrders,
+    productions, celupanProductions, stock, celupanStock, inbound, celupanInbound,
+    kainOutbound, celupanOutbound, dyeJobs,
+    prices, customers, salesOrders, shipments, purchaseOrders,
     transactions, events, kpi, receivables, payables,
     loading, refetchAll,
-    createProduction, completeProduction, updateProductionProgress, scanInRoll, updatePrice,
+    createProduction, createCelupan, updateProductionProgress, scanInRoll, updatePrice,
     createSalesOrder, updateSalesPayment, createShipment, getRoll: api.getRoll,
-    createPurchaseOrder, updatePurchasePayment,
+    createPurchaseOrder, updatePurchasePayment, setDyePrice, payDyeJob,
   };
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

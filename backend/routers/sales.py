@@ -24,9 +24,9 @@ async def get_sales_order(order_id: str, _u: dict = Depends(get_current_user)):
 @router.post("/sales-orders")
 async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(require_roles("sales"))):
     if not payload.customer.strip():
-        raise HTTPException(400, "Customer name required")
+        raise HTTPException(400, "Nama customer wajib diisi")
     seen = set()
-    validated = []  # (roll_doc, kg, unit_price)
+    validated = []  # (roll_doc, unit_price)
     for li in payload.items:
         rc = li.roll_code.strip().upper()
         if rc in seen:
@@ -35,47 +35,30 @@ async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(requi
         roll = await db.rolls.find_one({"roll_code": rc}, {"_id": 0})
         if not roll:
             raise HTTPException(404, f"Roll {rc} tidak dikenal")
+        if roll.get("type") != "celupan":
+            raise HTTPException(400, f"Roll {rc} bukan roll celupan; penjualan hanya untuk roll celupan")
         if roll["status"] != "in_stock":
-            raise HTTPException(400, f"Roll {rc} tidak tersedia (status: {roll['status']})")
-        if li.kg > float(roll["weight_kg"]) + 1e-6:
-            raise HTTPException(400, f"Roll {rc}: kg ({li.kg}) melebihi berat roll ({roll['weight_kg']} kg)")
-        validated.append((roll, round(li.kg, 2), round(li.unit_price, 2)))
+            raise HTTPException(400, f"Roll {rc} tidak tersedia / sudah terkunci (status: {roll['status']})")
+        validated.append((roll, round(li.unit_price, 2)))
 
     oid = make_id()
     ts = now_iso()
-    claimed = []  # (roll_code, kg, consumed)
-    try:
-        for roll, kg, price in validated:
-            rc = roll["roll_code"]
-            res = await db.rolls.update_one(
-                {"roll_code": rc, "status": "in_stock", "weight_kg": {"$gte": round(kg - 1e-6, 2)}},
-                {"$inc": {"weight_kg": -kg}})
-            if res.modified_count != 1:
-                raise HTTPException(400, f"Roll {rc}: stok tidak cukup / tidak tersedia")
-            after = await db.rolls.find_one({"roll_code": rc}, {"_id": 0, "weight_kg": 1})
-            consumed = float(after["weight_kg"]) <= 0.001
-            if consumed:
-                await db.rolls.update_one({"roll_code": rc},
-                    {"$set": {"weight_kg": 0, "status": "sold", "sold_at": ts}})
-            claimed.append((rc, kg, consumed))
-    except Exception:
-        for rc, kg, consumed in claimed:
-            restore = {"$inc": {"weight_kg": kg}}
-            if consumed:
-                restore["$set"] = {"status": "in_stock"}
-                restore["$unset"] = {"sold_at": ""}
-            await db.rolls.update_one({"roll_code": rc}, restore)
-        raise
+    reserved_codes = [r["roll_code"] for r, _ in validated]
+    # Lock the rolls (qty reduced only when warehouse scans them out to the customer)
+    await db.rolls.update_many({"roll_code": {"$in": reserved_codes}},
+        {"$set": {"status": "reserved", "reserved_for_type": "sales",
+                  "reserved_for_id": oid, "reserved_at": ts}})
 
     items = []
     total = 0.0
-    for roll, kg, price in validated:
+    for roll, price in validated:
+        kg = round(float(roll["weight_kg"]), 2)
         line_total = round(kg * price, 2)
         total += line_total
         items.append({
             "roll_code": roll["roll_code"], "item_code": roll["item_code"],
-            "fabric_type": roll["fabric_type"], "color": roll["color"],
-            "roll_weight_kg": float(roll["weight_kg"]), "kg": kg,
+            "fabric_type": roll["fabric_type"], "color": roll.get("color"),
+            "operator": roll.get("operator"), "roll_weight_kg": kg, "kg": kg,
             "unit_price": price, "line_total": line_total, "shipped": False,
         })
     total = round(total, 2)
@@ -92,8 +75,7 @@ async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(requi
         {"$setOnInsert": {"id": make_id(), "name": payload.customer.strip(), "created_at": ts},
          "$set": {"last_order_at": ts}}, upsert=True)
     await add_event("sales_order_created",
-        f"New sales order {order_number} from {payload.customer} — "
-        f"{len(items)} roll · {round(sum(i['kg'] for i in items),2)} kg · Rp {total:,.0f}",
+        f"Sales order {order_number} dari {payload.customer} — {len(items)} roll terkunci · Rp {total:,.0f}",
         {"order_id": oid})
     return normalize_sales_order(order)
 
@@ -127,7 +109,7 @@ async def update_sales_payment(order_id: str, payload: PaymentUpdate, _u: dict =
 async def list_prices(_u: dict = Depends(get_current_user)):
     """Merge in-stock item codes with saved prices so Sales sees every sellable item."""
     saved = {p["item_code"]: p for p in await db.prices.find({}, {"_id": 0}).to_list(1000)}
-    rolls = await db.rolls.find({"status": "in_stock"}, {"_id": 0}).to_list(5000)
+    rolls = await db.rolls.find({"status": "in_stock", "type": "celupan"}, {"_id": 0}).to_list(5000)
     groups = {}
     for r in rolls:
         g = groups.setdefault(r["item_code"], {"item_code": r["item_code"], "fabric_type": r["fabric_type"],
