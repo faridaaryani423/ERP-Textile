@@ -1,6 +1,13 @@
 # TEXTILA ERP — Textile Manufacturing & Retail (Mockup → MVP)
 
 
+## Iteration 20 (2026-06) — Indikator "Roll Dikunci Oleh" di Stok Gudang
+
+- **P1 selesai**: Di dialog detail roll (`RollDetailDialog`, dipakai Stok Gudang Kain/Celupan), setiap roll ber-status `reserved` kini menampilkan badge **"Terkunci oleh"** — proses yang mengunci (Celupan `item_code` / Sales Order `order_number`) + tujuan (→ Vendor / → Customer). Kartu roll terkunci diberi border warna warning.
+- Backend `GET /warehouse/stock` kini memanggil `_annotate_locks()` yang melampirkan `roll["locked_by"] = {kind, ref, dest, dest_label}` pada roll reserved (lookup batch ke `productions`/`sales_orders`, tanpa N+1). Roll non-reserved tak diberi field.
+- **Status uji**: testing_agent frontend **100% PASS** (iteration_16) — badge muncul pas jumlah "Terkunci", teks & border benar, roll in_stock tidak menampilkan badge, toggle QR/Barcode & print tetap jalan. Backend diverifikasi via curl (SO-1001→PT Bumi Tekstil, SO-1002→CV Sandang Jaya). Catatan: seed saat ini hanya punya reserved rolls di jalur Celupan (dikunci sales order); jalur Kain belum ada reservasi.
+
+
 ## Iteration 19 (2026-07) — Alur Produksi Kain + Celupan (2-tahap), Warehouse 6-jalur, Vendor work orders, Reservasi stok
 
 **Perubahan besar multi-modul:**
