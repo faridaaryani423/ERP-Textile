@@ -44,10 +44,16 @@ async def create_sales_order(payload: SalesOrderCreate, _u: dict = Depends(requi
     oid = make_id()
     ts = now_iso()
     reserved_codes = [r["roll_code"] for r, _ in validated]
-    # Lock the rolls (qty reduced only when warehouse scans them out to the customer)
-    await db.rolls.update_many({"roll_code": {"$in": reserved_codes}},
+    # Lock the rolls (qty reduced only when warehouse scans them out to the customer).
+    # Filter on status:in_stock to avoid double-reservation under concurrency.
+    res = await db.rolls.update_many({"roll_code": {"$in": reserved_codes}, "status": "in_stock"},
         {"$set": {"status": "reserved", "reserved_for_type": "sales",
                   "reserved_for_id": oid, "reserved_at": ts}})
+    if res.modified_count != len(reserved_codes):
+        await db.rolls.update_many({"reserved_for_id": oid, "status": "reserved"},
+            {"$set": {"status": "in_stock"},
+             "$unset": {"reserved_for_type": "", "reserved_for_id": "", "reserved_at": ""}})
+        raise HTTPException(409, "Roll sedang dipakai proses lain, silakan coba lagi")
 
     items = []
     total = 0.0

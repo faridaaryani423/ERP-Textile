@@ -98,10 +98,18 @@ async def create_celupan(payload: CelupanCreate, _u: dict = Depends(require_role
     ts = now_iso()
     item_code = make_item_code(payload.fabric_type, payload.operator, payload.color)
     reserved_codes = [r["roll_code"] for r in chosen]
-    # Lock the kain rolls (qty stays; reduced only at warehouse scan-out)
-    await db.rolls.update_many({"roll_code": {"$in": reserved_codes}},
+    # Lock the kain rolls (qty stays; reduced only at warehouse scan-out).
+    # Filter on status:in_stock so concurrent celupan/sales can't double-reserve.
+    res = await db.rolls.update_many(
+        {"roll_code": {"$in": reserved_codes}, "status": "in_stock"},
         {"$set": {"status": "reserved", "reserved_for_type": "celupan",
                   "reserved_for_id": oid, "reserved_at": ts}})
+    if res.modified_count != n:
+        # A concurrent process grabbed some of these rolls — release and retry.
+        await db.rolls.update_many({"reserved_for_id": oid, "status": "reserved"},
+            {"$set": {"status": "in_stock"},
+             "$unset": {"reserved_for_type": "", "reserved_for_id": "", "reserved_at": ""}})
+        raise HTTPException(409, "Stok kain sedang dipakai proses lain, silakan coba lagi")
     celupan = {
         "id": oid, "production_type": "celupan", "item_code": item_code,
         "fabric_type": payload.fabric_type, "operator": payload.operator, "color": payload.color,
