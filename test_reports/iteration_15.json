@@ -1,0 +1,41 @@
+{
+  "summary": "Iter15 — full regression for the NEW 2-stage kain/celupan production flow, per-roll locking, warehouse 6 lanes, scan-in type enforcement, target-based shipments (kain→vendor, celupan→customer), dye jobs pricing/payment, and payables including dye jobs. Wrote /app/backend/tests/test_iteration15_kain_celupan.py (14/14 PASS in 47s). Frontend verified across production/warehouse/purchasing roles: all data-testids from the spec exist; conditional yarn options work; sidebar has correct 6/6/4/7 lanes per role; end-to-end flow visible in the UI (celupan created in test showed up in Outbound Kain → Vendor lane with 'TEST_Vendor_7c2522' as destination).",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration15_kain_celupan.py",
+    "/app/test_reports/pytest/iteration15.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "core.make_kain_code / make_item_code business rules are correctly enforced by _validate_yarn_mesin: DMC-Hitam / Pull-PE / Rib-Warna all drop the mesin suffix (240-DMH, 280-PPE, RIB-RIB) and invalid yarn-for-gramasi combos return 400 with Indonesian error text.",
+    "production.create_celupan atomically LOCKs the matched kain rolls via a single update_many({status:'reserved', reserved_for_type/id, reserved_at}). Quantity is NOT reduced yet — consistent with the spec (qty reduces only at warehouse scan-out). The kain-stock query uses regex ^GRAMASI-YARN which correctly ignores mesin suffix so any mesin variant of the same grammage+yarn is fungible for the dyeing job.",
+    "production.create_celupan concurrency note: on standalone Mongo without transactions, two simultaneous celupan POSTs on the same GRAMASI+YARN could race between the find() and update_many() and both reserve the same rolls; update_many is not filtered on status='in_stock' when locking. LOW likelihood in single-tenant ERP but worth flagging. Suggest: {'status':'in_stock'} filter in the lock update_many() and re-count matched to validate exactly N were locked (compensating retry if <N).",
+    "warehouse.create_shipment correctly bases roll_type on target_type ('celupan'->kain rolls to vendor, 'sales'->celupan rolls to customer). Shipped rolls transition reserved→shipped in a single update_many keyed by reserved_for_type + reserved_for_id — no risk of accidentally shipping rolls locked for a different target.",
+    "warehouse.scan_in expected_type check (roll.type != expected_type -> 400) works correctly for both kain and celupan lanes.",
+    "purchasing.set_dye_price recomputes total from current total_kg and updates status via derive_status; production.update_progress mirrors the same recalc on every celupan progress push -> dye job stays consistent as more roll kg are produced. Good.",
+    "accounting.payables merges purchase_orders + dye_jobs with kind discriminator; dye_jobs are filtered by total>0 AND amount_paid<total so unpriced jobs are correctly excluded from Payables (they still appear in the Purchasing 'Pekerjaan Celupan' table).",
+    "seed.py sets the demo celupan sources to status='shipped' directly (skipping the outbound step) — this is why the review-request note said 'Outbound Kain may be empty after force-seed until a NEW celupan is created' (confirmed in tests).",
+    "Frontend Production page conditional-mesin logic (mesin disabled for DMC Hitam / Pull PE / Rib Warna) verified via UI screenshot; preview-item-code updates live.",
+    "Warehouse.jsx outbound-table always renders (empty state row on zero) and column labels adapt: 'Vendor' for kain lane, would be 'Customer' for celupan lane — nice generic component.",
+    "Sidebar data-testid pattern nav-<key> works cleanly for automated selection (used it to bypass the Indonesian/English mixed labels).",
+    "OPTIONAL carry-overs from iter14 still valid but not re-checked this run: 5x 403 console noise on non-owner landing (owner-only endpoint fetched on boot); Sales price step=1000."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration15_kain_celupan.py (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (14/14 pytest — kain code rules 240/280/RIB, DMC-Hitam mesin ignored, invalid-yarn 400, RBAC 403, progress creates typed rolls + regex code check, scan-in expected_type kain vs celupan enforcement, six lane endpoints, celupan locks kain + dye_job registered, insufficient stock 400, FULL E2E kain->celupan->outbound-vendor->celupan progress->scan-in celupan->sales reserve->outbound-customer->dye price+pay->payables, sales rejects kain roll)",
+    "frontend": "100% (all data-testids per spec verified: select-gramasi/yarn-type/mesin/input-quantity/preview-item-code; celupan-form with cel-select-gramasi/yarn/input-color/input-quantity/jobtype-Celupan|Garukan/input-vendor/preview-code; stock-table w/ Terkunci column; outbound-table w/ Vendor destination shown; dye-jobs-table with dye-price-DJ-XXXX/dye-price-save-XXXX/dye-pay-XXXX/dye-pay-save-XXXX per row). Sidebar counts: production=6, warehouse=6, purchasing=4, matching spec.)"
+  },
+  "test_credentials": "owner@twintextil.co.id/Owner@2026 + production/warehouse/sales/purchasing/accounting@twintextil.co.id/Demo@2026 (all working).",
+  "seed_data_creation": "Force-reseed at test start (POST /api/seed?force=true as owner). Test-created artefacts: multiple TEST_Vendor_<hex> celupan jobs, TEST_E2E_Vendor_<hex> full-flow job (kain->celupan->sales), TEST_Cust_<hex> sales order. All visible on the owner Live Factory Feed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Iter15 suite at /app/backend/tests/test_iteration15_kain_celupan.py force-reseeds at module start (autouse fixture) so it is destructive on the shared preview DB — do not run in parallel with a user demo. 47s runtime. Backend URL read from /app/frontend/.env. Note the celupan lock query uses ^GRAMASI-YARN so kain rolls with different mesin values are pooled fungibly; if a future change requires strict-mesin match, update production.py:create_celupan's regex. Warehouse 6 lanes are exposed as nav-<key> sidebar buttons (inbound-kain, stock-kain, outbound-kain, inbound-celupan, stock-celupan, outbound-celupan) — prefer these testids over label text for automation. Outbound-kain and outbound-celupan reuse the same outbound-table testid; distinguish by the active section or the 'VENDOR' vs 'CUSTOMER' header column. Prev iter14 report (/app/test_reports/iteration_14.json) test file is stale for the new data model and no longer relevant.",
+  "rca of the issue": "No regressions found. All 2-stage flow rules verified end-to-end: kain code composition (240-DMC-34 / 240-DMH / 280-PPE / RIB-RIB), invalid yarn-for-gramasi 400, per-roll code GRAMASI-YARN[-MESIN]-<12digits>-NN, celupan locks matching kain by GRAMASI+YARN (fungible mesin) and creates a DJ-XXXX dye job immediately, scan-in expected_type=kain rejects a celupan roll and vice-versa (400), shipments target_type=celupan send kain to vendor + target_type=sales send celupan to customer with surat_jalan_no=SJ-<ref>-NN, sales-orders POST reserves whole celupan rolls (roll.status=reserved, reserved_for_type=sales) and rejects kain rolls with 400, dye job set-price and pay updates payables (kind='dye_job'), payables endpoint returns dye_jobs alongside purchase_orders."
+}
