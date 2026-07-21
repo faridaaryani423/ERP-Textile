@@ -1,0 +1,58 @@
+services:
+  # ─── MongoDB ────────────────────────────────────────────────
+  mongodb:
+    image: mongo:7
+    container_name: erp_mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: ${DB_NAME:-erp_textile}
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - erp_network
+
+  # ─── Backend (FastAPI) ──────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: erp-textile-backend:latest
+    container_name: erp_backend
+    restart: unless-stopped
+    environment:
+      MONGO_URL: mongodb://mongodb:27017
+      DB_NAME: ${DB_NAME:-erp_textile}
+      JWT_SECRET: ${JWT_SECRET:-change_me_in_production}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-owner@twintextil.co.id}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Owner@2026}
+      ADMIN_NAME: ${ADMIN_NAME:-Andini Pratama}
+    depends_on:
+      - mongodb
+    networks:
+      - erp_network
+
+  # ─── Frontend (React → Nginx) ───────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        # Tell the React build to hit /api (same origin, proxied by nginx)
+        REACT_APP_BACKEND_URL: ""
+    image: erp-textile-frontend:latest
+    container_name: erp_frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      - backend
+    networks:
+      - erp_network
+
+volumes:
+  mongo_data:
+
+networks:
+  erp_network:
+    driver: bridge
