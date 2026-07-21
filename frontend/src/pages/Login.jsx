@@ -8,11 +8,11 @@ import { Label } from "../components/ui/label";
 import { Loader2, Eye, EyeOff, LogIn } from "lucide-react";
 
 const QUICK_LOGINS = [
-  { label: "Owner",      email: "owner@twintextil.co.id",      password: "Owner@2026" },
+  { label: "Owner", email: "owner@twintextil.co.id", password: "Owner@2026" },
   { label: "Production", email: "production@twintextil.co.id", password: "Demo@2026" },
-  { label: "Warehouse",  email: "warehouse@twintextil.co.id",  password: "Demo@2026" },
+  { label: "Warehouse", email: "warehouse@twintextil.co.id", password: "Demo@2026" },
   { label: "Purchasing", email: "purchasing@twintextil.co.id", password: "Demo@2026" },
-  { label: "Sales",      email: "sales@twintextil.co.id",      password: "Demo@2026" },
+  { label: "Sales", email: "sales@twintextil.co.id", password: "Demo@2026" },
   { label: "Accounting", email: "accounting@twintextil.co.id", password: "Demo@2026" },
   { label: "Supervisor", email: "supervisor@twintextil.co.id", password: "Demo@2026" },
 ];
@@ -165,7 +165,7 @@ export default function Login() {
             </Button>
           </form>
 
-          <div className="mt-8">
+          {/* <div className="mt-8">
             <div className="text-[9px] tracking-[0.3em] uppercase text-muted-foreground font-mono mb-3">
               Quick demo logins · Login Cepat
             </div>
@@ -183,7 +183,7 @@ export default function Login() {
                 </button>
               ))}
             </div>
-          </div>
+          </div> */}
         </Card>
       </div>
     </div>
